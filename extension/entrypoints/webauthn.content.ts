@@ -57,7 +57,7 @@ export default defineContentScript({
     }
 
     const own = (o: object, props: Record<string, unknown>) => {
-      for (const [k, v] of Object.entries(props)) Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true })
+      for (const [k, v] of Object.entries(props)) Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true })
       return o
     }
 
