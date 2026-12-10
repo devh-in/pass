@@ -327,8 +327,9 @@ function Detail({ item, onBack, verify, onEdit }: { item: Item; onBack: () => vo
                 <div key={p.credentialId} className="flex items-center gap-3 border-b py-3 last:border-0">
                   <PasskeyI className="text-primary" />
                   <div className="min-w-0 text-sm">
-                    <div className="truncate">{p.userDisplayName || p.userName || "Passkey"}</div>
+                    <div className="truncate">{p.userName || p.userDisplayName || "Passkey"}</div>
                     <div className="truncate text-xs text-muted-foreground">
+                      {p.userDisplayName && p.userDisplayName !== p.userName ? `${p.userDisplayName} · ` : ""}
                       {p.rpId}
                       {p.lastUsed ? ` · used ${new Date(p.lastUsed).toLocaleDateString()}` : ""}
                     </div>
