@@ -26,3 +26,20 @@ bun run build:firefox  # .output/firefox-mv3
 bun run zip && bun run zip:firefox
 WXT_PASS_URL=http://127.0.0.1:18903 bun run build   # against a local server
 ```
+
+## Building the Firefox add-on (for reviewers)
+
+Every file here is source written by hand; the add-on is built from it with WXT (Vite, React, Tailwind CSS).
+Third-party code comes from npm at the versions pinned in `bun.lock`.
+
+Requirements: Linux or macOS (tested on Arch Linux x86_64), Bun 1.4.0:
+
+    curl -fsSL https://bun.sh/install | bash -s bun-v1.4.0
+
+Build:
+
+    sh build.sh
+
+which runs `bun install --frozen-lockfile` and `bun run zip:firefox`. The add-on is written to
+`.output/devh-pass-extension-<version>-firefox.zip`; its files are identical to the submitted add-on's.
+
