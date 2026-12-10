@@ -130,8 +130,18 @@ function der(sig: Uint8Array): Uint8Array {
   return cat(new Uint8Array([0x30, body.length]), body)
 }
 
-export async function assert(pk: Passkey, challenge: string, origin: string, crossOrigin: boolean): Promise<GetResult> {
-  const authData = cat(await sha256(enc.encode(pk.rpId)), new Uint8Array([0x1d, 0, 0, 0, 0]))
+/** The signature counter to send next. A passkey that has always said 0 keeps saying 0 (synced passkeys,
+ * what sites expect). One that came with a count (Bitwarden counts) must keep going up or the site refuses it
+ * as a clone: seconds since 1970 go up on every device without having to sync first. */
+export function nextCounter(pk: Passkey): number {
+  const c = pk.counter ?? 0
+  return c > 0 ? Math.min(0xffffffff, Math.max(c + 1, Math.floor(Date.now() / 1000))) : 0
+}
+
+export async function assert(pk: Passkey, challenge: string, origin: string, crossOrigin: boolean, counter = 0): Promise<GetResult> {
+  const n = new Uint8Array([0x1d, 0, 0, 0, 0])
+  new DataView(n.buffer).setUint32(1, counter)
+  const authData = cat(await sha256(enc.encode(pk.rpId)), n)
   const cd = clientData("webauthn.get", challenge, origin, crossOrigin)
   const key = await crypto.subtle.importKey("pkcs8", b64ud(pk.privateKey) as BufferSource, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, cat(authData, await sha256(cd)) as BufferSource))

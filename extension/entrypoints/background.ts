@@ -7,7 +7,7 @@ import { parseTotp, totpCode } from "@/lib/totp"
 import { generate } from "@/lib/gen"
 import { cardOf, identityOf } from "@/lib/filldata"
 import { randomId, uuid } from "@/lib/b64u"
-import { assert, create, sameId, supportsEs256, type CreateOptions, type GetOptions } from "@/lib/webauthn"
+import { assert, create, nextCounter, sameId, supportsEs256, type CreateOptions, type GetOptions } from "@/lib/webauthn"
 import type { Settings } from "@/lib/settings"
 
 type Sender = Browser.runtime.MessageSender
@@ -608,7 +608,12 @@ async function pkGetDo(token: string, credentialId: string) {
   if (!engine.key) throw new Error("Locked")
   const c = candidates(p).find((x) => x.pk.credentialId === credentialId)
   if (!c) throw new Error("That passkey is gone")
-  const result = await assert(c.pk, p.get!.challenge, p.origin, p.crossOrigin)
+  const counter = nextCounter(c.pk)
+  const result = await assert(c.pk, p.get!.challenge, p.origin, p.crossOrigin, counter)
+  if (counter > 0) {
+    const now = Date.now()
+    await engine.save({ ...c.item, passkeys: (c.item.passkeys ?? []).map((x) => (x.credentialId === c.pk.credentialId ? { ...x, counter, lastUsed: now } : x)) }, { keepUpdated: true })
+  }
   await engine.markUsed(c.item.id)
   await pkFinish(p, token, { result })
 }
