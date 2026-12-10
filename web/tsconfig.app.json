@@ -22,7 +22,9 @@
     "erasableSyntaxOnly": false,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@core/*": ["../extension/lib/*"],
+      "hash-wasm": ["./node_modules/hash-wasm"]
     }
   },
   "include": ["src"]

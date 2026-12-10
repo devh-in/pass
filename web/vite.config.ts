@@ -10,7 +10,12 @@ const BACKEND = process.env.PASS_DEV_BACKEND || "http://127.0.0.1:18903"
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { "@": path.resolve(import.meta.dirname, "./src") },
+    alias: {
+      "@": path.resolve(import.meta.dirname, "./src"),
+      // the vault engine is shared with the browser extension
+      "@core": path.resolve(import.meta.dirname, "../extension/lib"),
+      "hash-wasm": path.resolve(import.meta.dirname, "./node_modules/hash-wasm"),
+    },
   },
   base: "/",
   server: {

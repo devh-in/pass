@@ -1,4 +1,6 @@
 import * as React from "react"
+import { ExportCard, ForgetCard } from "@/vault-tools"
+import { engine } from "@/lib/engine"
 import { toast } from "sonner"
 
 import { api, type Me } from "@/lib/api"
@@ -125,10 +127,13 @@ export function SettingsView({ me, onBack, refresh }: { me: Me; onBack: () => vo
             </li>
           ))}
         </ul>
-        <Button variant="outline" onClick={() => void api.logout().then(() => location.assign("/"))}>
+        <Button variant="outline" onClick={() => void engine.signOut().then(() => location.assign("/"))}>
           <LogoutI size={16} /> Sign out here
         </Button>
       </Card>
+
+      <ExportCard />
+      <ForgetCard signedIn />
 
       <Card title="Danger zone" danger>
         <div className="space-y-2">

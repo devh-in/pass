@@ -2,6 +2,11 @@ import * as React from "react"
 import { toast } from "sonner"
 
 import type { Me } from "@/lib/api"
+import type { Status } from "@core/msg"
+import type { Item as CoreItem } from "@core/model"
+import { DEFAULT_GEN, generate } from "@core/gen"
+import { engine } from "@/lib/engine"
+import { Textarea } from "@/components/ui/textarea"
 import type { Opened } from "@/lib/vault"
 import { hostOf, isApp, kindOf, LABELS, SENSITIVE, shownWalletField, subtitle, wf, type Item, type Kind } from "@/lib/model"
 import { parseTotp, remaining, totpCode } from "@/lib/totp"
@@ -220,7 +225,7 @@ function Reprompt({ verify, onOk }: { verify: (pw: string) => Promise<boolean>; 
   )
 }
 
-function Detail({ item, onBack, verify }: { item: Item; onBack: () => void; verify: (pw: string) => Promise<boolean> }) {
+function Detail({ item, onBack, verify, onEdit }: { item: Item; onBack: () => void; verify: (pw: string) => Promise<boolean>; onEdit: () => void }) {
   const kind = kindOf(item)
   const [unlocked, setUnlocked] = React.useState(!item.reprompt)
   const fields = Object.entries(item.wallet?.fields ?? {}).filter(([k, v]) => v && shownWalletField(k) && k !== "note")
@@ -232,10 +237,34 @@ function Detail({ item, onBack, verify }: { item: Item; onBack: () => void; veri
           <BackI />
         </Button>
         <Favicon item={item} size={40} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h2 className="truncate font-heading text-xl font-semibold">{item.title || "Untitled"}</h2>
           <p className="truncate text-sm text-muted-foreground">{subtitle(item)}</p>
         </div>
+        {item.deletedAt ? (
+          <div className="flex shrink-0 gap-1">
+            <Button variant="outline" size="sm" onClick={() => void engine.restore(item.id).then(() => toast.success("Restored"))}>
+              Restore
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-destructive"
+              onClick={() => confirm("Delete for good, everywhere it syncs?") && void engine.purge(item.id).then(onBack)}
+            >
+              Delete forever
+            </Button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 gap-1">
+            <Button variant="outline" size="sm" onClick={onEdit}>
+              Edit
+            </Button>
+            <Button variant="ghost" size="icon-sm" title="Move to trash" onClick={() => void engine.trash(item.id).then(() => (toast.success("Moved to trash"), onBack()))}>
+              <TrashI size={16} />
+            </Button>
+          </div>
+        )}
       </div>
 
       {!unlocked ? (
@@ -306,7 +335,7 @@ function Detail({ item, onBack, verify }: { item: Item; onBack: () => void; veri
                   </div>
                 </div>
               ))}
-              <p className="pb-3 text-xs text-muted-foreground">Passkeys sign in from your phone; the browser can't use them from here.</p>
+              <p className="pb-3 text-xs text-muted-foreground">Passkeys sign in from SexyWallet on your phone and from the devh Pass browser extension.</p>
             </Section>
           )}
 
@@ -345,10 +374,25 @@ function match(i: Item, q: string) {
     .every((w) => hay.includes(w))
 }
 
-export function VaultView({ me, vault, onLock, onSettings, onReload }: { me: Me; vault: Opened; onLock: () => void; onSettings: () => void; onReload: () => Promise<void> }) {
+export function VaultView({
+  me,
+  status,
+  vault,
+  onLock,
+  onSettings,
+  onReload,
+}: {
+  me: Me | null
+  status: Status
+  vault: Opened
+  onLock: () => void
+  onSettings: () => void
+  onReload: () => Promise<void>
+}) {
   const [tab, setTab] = React.useState<Tab>("all")
   const [q, setQ] = React.useState("")
   const [sel, setSel] = React.useState<string | null>(null)
+  const [editing, setEditing] = React.useState<Item | null>(null)
   const search = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => {
@@ -379,10 +423,15 @@ export function VaultView({ me, vault, onLock, onSettings, onReload }: { me: Me;
           <Input ref={search} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${vault.items.length} items`} className="h-9 pl-9" />
         </div>
         <div className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="icon-sm" title="Reload" onClick={() => void onReload()}>
-            <RefreshI size={17} />
+          <Button size="sm" onClick={() => setEditing(blank())}>
+            New
           </Button>
-          <Button variant="ghost" size="icon-sm" title={me.emails[0]} onClick={onSettings}>
+          {me && (
+            <Button variant="ghost" size="icon-sm" title="Sync now" onClick={() => void onReload()}>
+              <RefreshI size={17} className={cn(status.syncing && "animate-spin")} />
+            </Button>
+          )}
+          <Button variant="ghost" size="icon-sm" title={me?.emails[0] ?? "Settings"} onClick={onSettings}>
             <SettingsI size={17} />
           </Button>
           <Button variant="outline" size="sm" onClick={onLock}>
@@ -439,17 +488,30 @@ export function VaultView({ me, vault, onLock, onSettings, onReload }: { me: Me;
             {!list.length && <li className="p-8 text-center text-sm text-muted-foreground">{q ? "Nothing matches" : "Nothing here"}</li>}
           </ul>
         </div>
-        <main className={cn("min-w-0 flex-1 overflow-y-auto p-4 md:p-6", !sel && "hidden md:block")}>
-          {selected ? (
+        <main className={cn("min-w-0 flex-1 overflow-y-auto p-4 md:p-6", !sel && !editing && "hidden md:block")}>
+          {editing ? (
             <div className="mx-auto max-w-2xl">
-              <Detail key={selected.id} item={selected} onBack={() => setSel(null)} verify={vault.verify} />
+              <Editor
+                key={editing.id}
+                item={editing}
+                folders={[...new Set([...(vault.meta.folders ?? []), ...vault.items.map((i) => i.folder ?? "").filter(Boolean)])]}
+                onDone={(saved) => {
+                  setEditing(null)
+                  if (saved) setSel(saved.id)
+                }}
+              />
+            </div>
+          ) : selected ? (
+            <div className="mx-auto max-w-2xl">
+              <Detail key={selected.id} item={selected} onBack={() => setSel(null)} verify={vault.verify} onEdit={() => setEditing(selected)} />
             </div>
           ) : (
             <div className="grid h-full place-items-center text-center text-sm text-muted-foreground">
               <div className="space-y-2">
                 <LinkI className="mx-auto" size={28} />
                 <p>
-                  {vault.items.length} items · synced at revision {vault.rev}
+                  {vault.items.length} items ·{" "}
+                  {me ? (status.error ? status.error : status.lastSync ? `synced ${new Date(status.lastSync).toLocaleTimeString()}` : "syncing") : "kept in this browser only"}
                 </p>
                 <p className="text-xs">Press / to search</p>
               </div>
@@ -458,5 +520,166 @@ export function VaultView({ me, vault, onLock, onSettings, onReload }: { me: Me;
         </main>
       </div>
     </div>
+  )
+}
+
+const blank = (): Item => ({ id: crypto.randomUUID(), kind: "LOGIN", title: "", username: "", password: "", uris: [] }) as Item
+
+/** Adds or changes an item. Wallet entries (cards, UPI, banks, IDs from SexyWallet) keep their details; those are edited on the phone. */
+function Editor({ item: start, folders, onDone }: { item: Item; folders: string[]; onDone: (saved: Item | null) => void }) {
+  const isNew = !engine.items.has(start.id)
+  const [it, setIt] = React.useState<Item>(start)
+  const [show, setShow] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  const set = (p: Partial<Item>) => setIt((x) => ({ ...x, ...p }))
+  const kind = kindOf(it)
+  const wallet = !!it.wallet
+  const card = (it.card ?? {}) as Record<string, string>
+  const setCard = (k: string, v: string) => set({ card: { ...card, [k]: v } })
+  const fields = it.fields ?? []
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const clean: Item = {
+        ...it,
+        title: it.title?.trim() || (it.uris?.[0] ? hostOf(it.uris[0]) : "Untitled"),
+        uris: (it.uris ?? []).map((u) => u.trim()).filter(Boolean),
+        fields: fields.filter((f) => f.name.trim() || f.value),
+      }
+      const saved = (await engine.save(clean as unknown as CoreItem)) as unknown as Item
+      toast.success(isNew ? "Added" : "Saved")
+      onDone(saved)
+    } catch (x) {
+      toast.error(x instanceof Error ? x.message : String(x))
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={save} className="space-y-4">
+      <div className="flex items-center gap-2">
+        <h2 className="flex-1 font-heading text-xl font-semibold">{isNew ? "New item" : "Edit"}</h2>
+        <Button type="button" variant="ghost" onClick={() => onDone(null)}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy}>
+          Save
+        </Button>
+      </div>
+      {isNew && (
+        <div className="flex flex-wrap gap-1">
+          {(["LOGIN", "NOTE", "CARD", "IDENTITY"] as Kind[]).map((k) => (
+            <button
+              type="button"
+              key={k}
+              onClick={() => set({ kind: k })}
+              className={cn("rounded-full px-3 py-1 text-sm", kind === k ? "bg-primary text-primary-foreground" : "bg-muted")}
+            >
+              {{ LOGIN: "Login", NOTE: "Note", CARD: "Card", IDENTITY: "Identity" }[k as "LOGIN"]}
+            </button>
+          ))}
+        </div>
+      )}
+      <Section>
+        <EField label="Name">
+          <Input autoFocus={isNew} value={it.title ?? ""} onChange={(e) => set({ title: e.target.value })} />
+        </EField>
+        {(kind === "LOGIN" || kind === "IDENTITY") && !wallet && (
+          <EField label={kind === "IDENTITY" ? "Username" : "Username or email"}>
+            <Input value={it.username ?? ""} onChange={(e) => set({ username: e.target.value })} autoComplete="off" />
+          </EField>
+        )}
+        {kind === "LOGIN" && !wallet && (
+          <>
+            <EField label="Password">
+              <div className="flex gap-1">
+                <Input type={show ? "text" : "password"} className="font-mono" value={it.password ?? ""} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" />
+                <Button type="button" variant="ghost" size="icon" title={show ? "Hide" : "Show"} onClick={() => setShow(!show)}>
+                  {show ? <EyeOffI size={16} /> : <EyeI size={16} />}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => (set({ password: generate(DEFAULT_GEN) }), setShow(true))}>
+                  Generate
+                </Button>
+              </div>
+            </EField>
+            <EField label="2FA secret or otpauth:// link">
+              <Input className="font-mono" value={it.totp ?? ""} onChange={(e) => set({ totp: e.target.value })} autoComplete="off" />
+            </EField>
+            <EField label="Websites (one per line)">
+              <Textarea rows={2} value={(it.uris ?? []).join("\n")} onChange={(e) => set({ uris: e.target.value.split("\n") })} placeholder="https://example.com" />
+            </EField>
+          </>
+        )}
+        {kind === "CARD" && !wallet && (
+          <div className="grid grid-cols-2 gap-3 py-3">
+            {(
+              [
+                ["holder", "Name on card"],
+                ["number", "Number"],
+                ["expMonth", "Expiry month"],
+                ["expYear", "Expiry year"],
+                ["code", "CVV"],
+                ["brand", "Brand"],
+              ] as const
+            ).map(([k, l]) => (
+              <EField key={k} label={l} bare>
+                <Input value={card[k] ?? ""} onChange={(e) => setCard(k, e.target.value)} autoComplete="off" />
+              </EField>
+            ))}
+          </div>
+        )}
+        {wallet && <p className="py-3 text-sm text-muted-foreground">The card, UPI, bank or ID details are edited in SexyWallet on your phone.</p>}
+      </Section>
+      <Section title="Fields">
+        {fields.map((f, i) => (
+          <div key={i} className="flex gap-2 py-2">
+            <Input placeholder="Name" value={f.name} onChange={(e) => set({ fields: fields.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} className="w-40" />
+            <Input
+              placeholder="Value"
+              type={f.hidden ? "password" : "text"}
+              value={f.value}
+              onChange={(e) => set({ fields: fields.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })}
+            />
+            <Button type="button" variant="ghost" size="icon" title={f.hidden ? "Hidden" : "Shown"} onClick={() => set({ fields: fields.map((x, j) => (j === i ? { ...x, hidden: !x.hidden } : x)) })}>
+              {f.hidden ? <EyeOffI size={16} /> : <EyeI size={16} />}
+            </Button>
+            <Button type="button" variant="ghost" size="icon" title="Remove" onClick={() => set({ fields: fields.filter((_, j) => j !== i) })}>
+              <TrashI size={16} />
+            </Button>
+          </div>
+        ))}
+        <Button type="button" variant="ghost" size="sm" className="my-2" onClick={() => set({ fields: [...fields, { name: "", value: "" }] })}>
+          Add a field
+        </Button>
+      </Section>
+      <Section>
+        <EField label="Notes">
+          <Textarea rows={4} value={it.notes ?? ""} onChange={(e) => set({ notes: e.target.value })} />
+        </EField>
+        <EField label="Folder">
+          <Input list="folders" value={it.folder ?? ""} onChange={(e) => set({ folder: e.target.value })} />
+          <datalist id="folders">
+            {folders.map((f) => (
+              <option key={f} value={f} />
+            ))}
+          </datalist>
+        </EField>
+        <label className="flex items-center gap-2 py-3 text-sm">
+          <input type="checkbox" checked={!!it.favorite} onChange={(e) => set({ favorite: e.target.checked })} /> Favourite
+        </label>
+        <label className="flex items-center gap-2 pb-3 text-sm">
+          <input type="checkbox" checked={!!it.reprompt} onChange={(e) => set({ reprompt: e.target.checked })} /> Ask for the master password before showing it
+        </label>
+      </Section>
+    </form>
+  )
+}
+
+function EField({ label, children, bare }: { label: string; children: React.ReactNode; bare?: boolean }) {
+  return (
+    <label className={cn("block space-y-1.5", !bare && "border-b py-3 last:border-0")}>
+      <span className="text-xs text-muted-foreground">{label}</span>
+      {children}
+    </label>
   )
 }

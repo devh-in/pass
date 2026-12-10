@@ -2,16 +2,18 @@ import * as React from "react"
 import { toast } from "sonner"
 
 import { api, ApiError, type Me } from "@/lib/api"
-import { WrongPassword } from "@/lib/crypto"
-import { openVault, type Opened } from "@/lib/vault"
-import { decodeVault, type Header, type WireRecord } from "@/lib/wire"
+import { engine } from "@/lib/engine"
+import type { Status } from "@core/msg"
+import type { Opened } from "@/lib/vault"
+import type { Item } from "@/lib/model"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Toaster } from "@/components/ui/sonner"
-import { Lock, PhoneI } from "@/components/icons"
+import { Lock } from "@/components/icons"
 import { VaultView } from "@/vault-view"
 import { SettingsView } from "@/settings-view"
+import { LocalSettings } from "@/vault-tools"
 
 /** The vault locks itself after this long without a click or key. */
 const IDLE_MS = 15 * 60_000
@@ -54,7 +56,7 @@ function Centered({ children }: { children: React.ReactNode }) {
   return <div className="grid min-h-dvh place-items-center p-6">{children}</div>
 }
 
-function SignIn() {
+function SignIn({ onLocal }: { onLocal: () => void }) {
   const err = new URLSearchParams(location.search).get("error")
   return (
     <Centered>
@@ -63,7 +65,7 @@ function SignIn() {
         <div className="space-y-2">
           <h1 className="font-heading text-2xl font-semibold">Your vault, on every device</h1>
           <p className="text-sm text-muted-foreground">
-            Passwords, 2FA codes, passkeys, cards, UPI, banks and IDs from SexyWallet, synced end to end. Only your master
+            Passwords, 2FA codes, passkeys, cards, UPI, banks and IDs, synced end to end with SexyWallet and the browser extension. Only your master
             password opens them; this site never sees it.
           </p>
         </div>
@@ -75,12 +77,70 @@ function SignIn() {
           Sign-in is by devh Verify: a provider (Google, GitHub…) or a link sent to your address. Any address works; add
           more to the same account later.
         </p>
+        <button type="button" className="w-full text-center text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={onLocal}>
+          Use without an account (this browser only)
+        </button>
       </div>
     </Centered>
   )
 }
 
-function Unlock({ me, header, onOpen }: { me: Me; header: Header; onOpen: (password: string) => Promise<void> }) {
+function CreateVault({ signedIn, onBack }: { signedIn: boolean; onBack?: () => void }) {
+  const [a, setA] = React.useState("")
+  const [b, setB] = React.useState("")
+  const [err, setErr] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (a.length < 8) return setErr("Use at least 8 characters")
+    if (a !== b) return setErr("The two don't match")
+    setBusy(true)
+    try {
+      await engine.create(a)
+    } catch (x) {
+      setErr(x instanceof Error ? x.message : String(x))
+      setBusy(false)
+    }
+  }
+  return (
+    <Centered>
+      <form onSubmit={submit} className="w-full max-w-sm space-y-5">
+        <Brand className="text-xl" />
+        <div className="space-y-2">
+          <h1 className="font-heading text-2xl font-semibold">Make your vault</h1>
+          <p className="text-sm text-muted-foreground">
+            {signedIn
+              ? "This account has no vault yet. Pick a master password: it opens your vault everywhere and is never sent anywhere, so it can't be reset. Using SexyWallet already? Turn on sync there instead and its vault shows up here."
+              : "Pick a master password. The vault stays in this browser; sign in any time to sync it with your phone and other browsers. The password can't be reset: keep it safe."}
+          </p>
+        </div>
+        <Input type="password" autoFocus autoComplete="new-password" placeholder="Master password" value={a} onChange={(e) => (setA(e.target.value), setErr(""))} className="h-11" />
+        <Input type="password" autoComplete="new-password" placeholder="Again" value={b} onChange={(e) => (setB(e.target.value), setErr(""))} className="h-11" />
+        {err && <p className="text-sm text-destructive">{err}</p>}
+        <Button type="submit" className="h-11 w-full" disabled={!a || busy}>
+          {busy ? <Spinner /> : "Create vault"}
+        </Button>
+        {onBack && (
+          <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={onBack}>
+            Back
+          </button>
+        )}
+        {signedIn && (
+          <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        )}
+      </form>
+    </Centered>
+  )
+}
+
+async function signOut() {
+  await engine.signOut()
+  location.assign("/")
+}
+
+function Unlock({ status }: { status: Status }) {
   const [pw, setPw] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState("")
@@ -90,9 +150,9 @@ function Unlock({ me, header, onOpen }: { me: Me; header: Header; onOpen: (passw
     setBusy(true)
     setErr("")
     try {
-      await onOpen(pw)
+      await engine.unlock(pw)
     } catch (x) {
-      setErr(x instanceof WrongPassword ? x.message : x instanceof Error ? x.message : String(x))
+      setErr(x instanceof Error ? x.message : String(x))
       setBusy(false)
     }
   }
@@ -103,80 +163,154 @@ function Unlock({ me, header, onOpen }: { me: Me; header: Header; onOpen: (passw
         <div className="space-y-1">
           <h1 className="font-heading text-2xl font-semibold">Unlock</h1>
           <p className="text-sm text-muted-foreground">
-            {me.emails[0]} · {header.rev ? `revision ${header.rev}` : "empty"}
+            {status.signedIn ? status.emails[0] : "This browser only"}
+            {status.rekeyed ? " · the master password changed on another device" : ""}
           </p>
         </div>
-        <Input
-          type="password"
-          autoFocus
-          autoComplete="current-password"
-          placeholder="Master password"
-          value={pw}
-          onChange={(e) => setPw(e.target.value)}
-          className="h-11"
-        />
+        <Input type="password" autoFocus autoComplete="current-password" placeholder="Master password" value={pw} onChange={(e) => setPw(e.target.value)} className="h-11" />
         {err && <p className="text-sm text-destructive">{err}</p>}
         <Button type="submit" className="h-11 w-full" disabled={!pw || busy}>
           {busy ? <Spinner /> : "Unlock"}
         </Button>
-        <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={() => void api.logout().then(() => location.reload())}>
-          Sign out
-        </button>
+        {status.signedIn ? (
+          <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="w-full text-center text-xs text-muted-foreground hover:underline"
+            onClick={() => location.assign(`/auth/login?next=${encodeURIComponent(location.pathname)}`)}
+          >
+            Sign in to sync this vault
+          </button>
+        )}
       </form>
     </Centered>
   )
 }
 
-function NoVault({ me, onSettings }: { me: Me; onSettings: () => void }) {
+/** The account has a vault and this browser has another one with items: keep which? */
+function Merge({ theirs, mine }: { theirs: number; mine: number }) {
+  const [mode, setMode] = React.useState<"" | "merge" | "browser">("")
+  const [pw, setPw] = React.useState("")
+  const [err, setErr] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const run = async (m: "merge" | "server" | "browser") => {
+    setBusy(true)
+    setErr("")
+    try {
+      await engine.settle(m, pw)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setErr(/password|decrypt|operation/i.test(msg) ? "That's not the account vault's master password" : msg)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const n = (k: number) => `${k} item${k === 1 ? "" : "s"}`
   return (
     <Centered>
-      <div className="w-full max-w-md space-y-5">
+      <div className="w-full max-w-sm space-y-4">
         <Brand className="text-xl" />
-        <div className="flex gap-3 rounded-xl border p-4">
-          <PhoneI className="mt-0.5 shrink-0 text-primary" />
-          <div className="space-y-1 text-sm">
-            <p className="font-medium">Nothing synced yet</p>
-            <p className="text-muted-foreground">
-              Open SexyWallet on your phone → Vault → Settings → <b>Sync with pass.devh.in</b>, and sign in with{" "}
-              {me.emails.length > 1 ? "one of your addresses" : me.emails[0]}. Your vault shows here once it has uploaded.
-            </p>
+        <h1 className="font-heading text-2xl font-semibold">Your account has a vault already</h1>
+        <p className="text-sm text-muted-foreground">
+          pass.devh.in holds {n(theirs)}; this browser has {n(mine)} of its own. Pick what to keep.
+        </p>
+        {mode === "merge" ? (
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void run("merge")
+            }}
+          >
+            <p className="text-sm text-muted-foreground">Type the master password of the account's vault. It becomes this browser's too.</p>
+            <Input type="password" autoFocus placeholder="Account vault's master password" value={pw} onChange={(e) => (setPw(e.target.value), setErr(""))} className="h-11" />
+            {err && <p className="text-sm text-destructive">{err}</p>}
+            <Button type="submit" className="h-11 w-full" disabled={!pw || busy}>
+              {busy ? <Spinner /> : "Merge"}
+            </Button>
+            <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={() => setMode("")}>
+              Back
+            </button>
+          </form>
+        ) : mode === "browser" ? (
+          <div className="space-y-3">
+            <p className="text-sm text-destructive">The {n(theirs)} on pass.devh.in will be deleted, everywhere it syncs, and this browser's vault takes their place.</p>
+            {err && <p className="text-sm text-destructive">{err}</p>}
+            <Button variant="destructive" className="h-11 w-full" onClick={() => void run("browser")} disabled={busy}>
+              {busy ? <Spinner /> : "Delete the account's vault"}
+            </Button>
+            <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={() => setMode("")}>
+              Back
+            </button>
           </div>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => location.reload()}>
-            Check again
-          </Button>
-          <Button variant="ghost" onClick={onSettings}>
-            Account
-          </Button>
-        </div>
+        ) : (
+          <div className="space-y-2">
+            <Button className="h-11 w-full" onClick={() => setMode("merge")}>
+              Merge both
+            </Button>
+            <Button variant="outline" className="h-11 w-full" disabled={busy} onClick={() => confirm(`Drop this browser's ${n(mine)} and use the account's vault?`) && void run("server")}>
+              Use the account's vault
+            </Button>
+            <button type="button" className="w-full pt-1 text-center text-xs text-destructive/80 hover:text-destructive" onClick={() => setMode("browser")}>
+              Keep only this browser's…
+            </button>
+            {err && <p className="text-sm text-destructive">{err}</p>}
+          </div>
+        )}
       </div>
     </Centered>
   )
 }
 
+/** The engine's state, re-read whenever it changes. */
+function useEngine() {
+  const [, bump] = React.useReducer((n: number) => n + 1, 0)
+  React.useEffect(() => engine.onChange(bump), [])
+  return engine.status()
+}
+
+function opened(): Opened {
+  const all = [...engine.items.values()] as unknown as Item[]
+  return {
+    items: all.filter((i) => !i.deletedAt).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0)),
+    trash: all.filter((i) => i.deletedAt),
+    meta: engine.meta,
+    rev: 0,
+    failed: engine.failed,
+    verify: (pw) => engine.verify(pw),
+  }
+}
+
 export default function App() {
   const [me, setMe] = React.useState<Me | null>(null)
-  const [state, setState] = React.useState<"loading" | "signedout" | "ready" | "error">("loading")
-  const [data, setData] = React.useState<{ header: Header; records: WireRecord[] } | null>(null)
-  const [opened, setOpened] = React.useState<Opened | null>(null)
+  const [state, setState] = React.useState<"loading" | "ready" | "error">("loading")
+  const [local, setLocal] = React.useState(false)
   const [page, setPage] = React.useState<"vault" | "settings">(location.pathname.startsWith("/settings") ? "settings" : "vault")
   const [fail, setFail] = React.useState("")
+  const status = useEngine()
 
   const load = React.useCallback(async () => {
     try {
-      const m = await api.me()
-      setMe(m)
-      if (m.devh) void applyAccent(m.devh)
-      const buf = await api.vault()
-      setData(decodeVault(buf))
+      await engine.load()
+      try {
+        const m = await api.me()
+        setMe(m)
+        if (m.devh) void applyAccent(m.devh)
+        await engine.useSession(m.account, m.emails, m.devh ?? null)
+        await engine.sync()
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) throw e
+        // signed out: whatever vault this browser holds stays usable
+        setMe(null)
+        if (engine.signedIn) await engine.forget()
+      }
       setState("ready")
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setState("signedout")
-      else {
-        setFail(e instanceof Error ? e.message : String(e))
-        setState("error")
-      }
+      setFail(e instanceof Error ? e.message : String(e))
+      setState("error")
     }
   }, [])
 
@@ -199,6 +333,18 @@ export default function App() {
     if (linked || new URLSearchParams(location.search).has("error")) history.replaceState(null, "", location.pathname)
   }, [load])
 
+  // keep in step with other devices while open
+  React.useEffect(() => {
+    if (!me) return
+    const t = setInterval(() => void engine.sync(), 60_000)
+    const f = () => document.visibilityState === "visible" && void engine.sync()
+    document.addEventListener("visibilitychange", f)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener("visibilitychange", f)
+    }
+  }, [me])
+
   const go = (p: "vault" | "settings") => {
     setPage(p)
     history.pushState(null, "", p === "settings" ? "/settings" : "/")
@@ -211,14 +357,16 @@ export default function App() {
 
   // Lock after a while without activity, and when the tab has been hidden that long.
   const lastActive = React.useRef(0)
+  const unlocked = !status.locked
   React.useEffect(() => {
-    if (!opened) return
+    if (!unlocked) return
+    lastActive.current = Date.now()
     const bump = () => (lastActive.current = Date.now())
     const evs = ["pointerdown", "keydown", "scroll"] as const
     evs.forEach((e) => addEventListener(e, bump, { passive: true }))
     const t = setInterval(() => {
       if (Date.now() - lastActive.current > IDLE_MS) {
-        setOpened(null)
+        void engine.lock()
         toast("Locked after 15 minutes without activity")
       }
     }, 10_000)
@@ -226,7 +374,7 @@ export default function App() {
       evs.forEach((e) => removeEventListener(e, bump))
       clearInterval(t)
     }
-  }, [opened])
+  }, [unlocked])
 
   const refresh = async () => {
     const m = await api.me()
@@ -235,18 +383,17 @@ export default function App() {
   }
 
   let body: React.ReactNode
-  if (state === "loading")
+  if (state === "loading" || (status.vault === "unknown" && !status.error))
     body = (
       <Centered>
         <Spinner />
       </Centered>
     )
-  else if (state === "signedout") body = <SignIn />
-  else if (state === "error")
+  else if (state === "error" || status.vault === "unknown")
     body = (
       <Centered>
         <div className="space-y-3 text-center">
-          <p className="text-sm text-destructive">{fail}</p>
+          <p className="text-sm text-destructive">{fail || status.error}</p>
           <Button variant="outline" onClick={() => location.reload()}>
             Try again
           </Button>
@@ -254,31 +401,20 @@ export default function App() {
       </Centered>
     )
   else if (page === "settings" && me) body = <SettingsView me={me} onBack={() => go("vault")} refresh={refresh} />
-  else if (!data?.header.keys && me) body = <NoVault me={me} onSettings={() => go("settings")} />
-  else if (!opened && me && data)
-    body = (
-      <Unlock
-        me={me}
-        header={data.header}
-        onOpen={async (pw) => {
-          const o = await openVault(pw, data.header, data.records)
-          lastActive.current = Date.now()
-          setOpened(o)
-          if (o.failed) toast.error(`${o.failed} item${o.failed === 1 ? "" : "s"} couldn't be opened`)
-        }}
-      />
-    )
-  else if (opened && me)
+  else if (page === "settings" && status.vault === "ready" && !status.locked) body = <LocalSettings onBack={() => go("vault")} />
+  else if (status.vault === "none" && !me) body = local ? <CreateVault signedIn={false} onBack={() => setLocal(false)} /> : <SignIn onLocal={() => setLocal(true)} />
+  else if (status.vault === "none") body = <CreateVault signedIn />
+  else if (status.locked) body = <Unlock status={status} />
+  else if (status.merge) body = <Merge theirs={status.merge.theirs} mine={status.count} />
+  else
     body = (
       <VaultView
         me={me}
-        vault={opened}
-        onLock={() => setOpened(null)}
+        status={status}
+        vault={opened()}
+        onLock={() => void engine.lock()}
         onSettings={() => go("settings")}
-        onReload={async () => {
-          await load()
-          setOpened(null)
-        }}
+        onReload={() => engine.sync()}
       />
     )
 
