@@ -1,0 +1,11 @@
+{
+  // lib/ is shared with the site (web/), which builds these files without WXT's generated config
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["ES2023", "DOM"]
+  }
+}
