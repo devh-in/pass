@@ -120,7 +120,7 @@ async function handle(m: Msg, s: Sender): Promise<unknown> {
   if (fromPage) return pageMessage(m, s)
   switch (m.t) {
     case "status":
-      return { ...engine.status(), hasPin: await engine.hasPin() }
+      return { ...engine.status(), hasPin: await engine.hasPin(), pinKept: await engine.pinKept() }
     case "signIn":
       return signIn()
     case "signOut":
@@ -132,7 +132,9 @@ async function handle(m: Msg, s: Sender): Promise<unknown> {
     case "unlockPin":
       return engine.unlockPin(String(m.pin))
     case "setPin":
-      return engine.setPin(m.pin ? String(m.pin) : null)
+      return engine.setPin(m.pin ? String(m.pin) : null, !!m.keep)
+    case "keepPin":
+      return engine.keepPin(!!m.keep)
     case "verify":
       return engine.verify(String(m.pw))
     case "lock":

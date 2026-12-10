@@ -14,6 +14,8 @@ export type Status = {
   vault: "unknown" | "none" | "ready"
   locked: boolean
   hasPin: boolean
+  /** The PIN also works after the browser restarts. */
+  pinKept?: boolean
   syncing: boolean
   lastSync: number
   error: string | null

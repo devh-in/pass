@@ -140,16 +140,24 @@ function Item({ children, onClick, danger }: { children: React.ReactNode; onClic
 function Pin({ status }: { status: Status }) {
   const [editing, setEditing] = React.useState(false)
   const [pin, setPin] = React.useState("")
+  const [kept, setKept] = React.useState(!!status.pinKept)
+  React.useEffect(() => setKept(!!status.pinKept), [status.pinKept])
   if (status.hasPin)
     return (
-      <Toggle
-        label="Unlock with a PIN"
-        hint="Until the browser closes; then the master password"
-        on
-        onChange={() => void send({ t: "setPin", pin: null })}
-      />
+      <>
+        <Toggle label="Unlock with a PIN" hint="Instead of the master password" on onChange={() => void send({ t: "setPin", pin: null })} />
+        <Toggle
+          label="Ask for the master password after a browser restart"
+          hint={kept ? "Off: the PIN keeps working after restarts" : "On: the PIN works until the browser closes"}
+          on={!kept}
+          onChange={(on: boolean) => {
+            setKept(!on)
+            void send({ t: "keepPin", keep: !on })
+          }}
+        />
+      </>
     )
-  if (!editing) return <Toggle label="Unlock with a PIN" hint="Until the browser closes; then the master password" on={false} onChange={() => setEditing(true)} />
+  if (!editing) return <Toggle label="Unlock with a PIN" hint="Instead of the master password" on={false} onChange={() => setEditing(true)} />
   return (
     <div className="flex gap-2 px-3 py-1.5">
       <Secret className="flex-1" value={pin} onChange={setPin} autoFocus placeholder="PIN (4+ characters)" />

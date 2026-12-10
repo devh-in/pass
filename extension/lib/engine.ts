@@ -179,7 +179,7 @@ class Engine {
     this.lastSync = 0
     this.rekeyed = false
     this.used = {}
-    await local.remove(["auth", "vault", "pending", "lastSync", "rekeyed", "used"])
+    await local.remove(["auth", "vault", "pending", "lastSync", "rekeyed", "used", "pin"])
     await this.lock()
   }
 
@@ -235,38 +235,63 @@ class Engine {
     this.changed()
   }
 
-  async hasPin() {
-    return !!(await get(session, "pin"))
+  /** The PIN record: in session storage (gone when the browser closes) or, when kept, in local storage. */
+  private async pinRec(): Promise<{ area: typeof session; p: PinRec } | null> {
+    const sp = await get<PinRec>(session, "pin")
+    if (sp) return { area: session, p: sp }
+    const lp = await get<PinRec>(local, "pin")
+    return lp ? { area: local, p: lp } : null
   }
 
-  /** A PIN that unlocks until the browser closes (the vault key wrapped by it lives in session storage only). */
-  async setPin(pin: string | null) {
-    if (!pin) return session.remove("pin")
+  async hasPin() {
+    return !!(await this.pinRec())
+  }
+
+  /** Whether the PIN also works after the browser restarts. */
+  async pinKept() {
+    return (await this.pinRec())?.area === local
+  }
+
+  /** A PIN that unlocks the vault: until the browser closes, or with [keep] also after restarts
+   * (like Bitwarden with "lock with master password on restart" off). */
+  async setPin(pin: string | null, keep = false) {
+    if (!pin) return Promise.all([session.remove("pin"), local.remove("pin")]).then(() => undefined)
     const raw = b64d((await get<string>(session, "vk")) ?? "")
     if (!raw.length) throw new Error("Unlock first")
     const salt = crypto.getRandomValues(new Uint8Array(16))
     const k = await aesKey(await pinKey(pin, salt))
-    await session.set({ pin: { salt: b64(salt), wrapped: b64(await seal(k, raw, "devh-pass:pin")), tries: 0 } })
+    const rec: PinRec = { salt: b64(salt), wrapped: b64(await seal(k, raw, "devh-pass:pin")), tries: 0 }
+    await Promise.all([session.remove("pin"), local.remove("pin")])
+    await (keep ? local : session).set({ pin: rec })
+  }
+
+  /** Moves the PIN between "until the browser closes" and "also after restarts"; no re-entry needed. */
+  async keepPin(keep: boolean) {
+    const r = await this.pinRec()
+    if (!r || (r.area === local) === keep) return
+    await r.area.remove("pin")
+    await (keep ? local : session).set({ pin: r.p })
   }
 
   async unlockPin(pin: string) {
-    const p = await get<{ salt: string; wrapped: string; tries: number }>(session, "pin")
-    if (!p) throw new Error("No PIN set")
+    const r = await this.pinRec()
+    if (!r) throw new Error("No PIN set")
+    const { area, p } = r
     let raw: Uint8Array
     try {
       raw = await open(await aesKey(await pinKey(pin, b64d(p.salt))), b64d(p.wrapped), "devh-pass:pin")
     } catch {
       const tries = p.tries + 1
       if (tries >= 5) {
-        await session.remove("pin")
+        await area.remove("pin")
         throw new Error("Wrong PIN too many times. Use your master password.")
       }
-      await session.set({ pin: { ...p, tries } })
+      await area.set({ pin: { ...p, tries } })
       throw new WrongPassword()
     }
     await this.useKey(raw, true)
     raw.fill(0)
-    await session.set({ pin: { ...p, tries: 0 } })
+    await area.set({ pin: { ...p, tries: 0 } })
   }
 
   async touch() {
@@ -507,6 +532,8 @@ class Engine {
     return res.conflicts.length > 0
   }
 }
+
+type PinRec = { salt: string; wrapped: string; tries: number }
 
 async function pinKey(pin: string, salt: Uint8Array): Promise<Uint8Array> {
   return argon2id({ password: pin, salt, memorySize: 19456, iterations: 2, parallelism: 1, hashLength: 32, outputType: "binary" })
