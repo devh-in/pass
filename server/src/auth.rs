@@ -268,7 +268,7 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
     }
     let r = st
         .http
-        .post(format!("{}/v1/token", st.cfg.verify_url))
+        .post(format!("{}/v1/token", st.cfg.verify_api))
         .json(&json!({
             "grant_type": "authorization_code",
             "code": q.code,

@@ -26,6 +26,8 @@ pub struct Config {
     pub listen: String,
     pub public_url: String,
     pub verify_url: String,
+    /// Where the server itself calls Verify (loopback on the devh box: Cloudflare challenges server traffic).
+    pub verify_api: String,
     pub verify_client_id: String,
     pub verify_client_secret: String,
     /// Bytes a vault may take in R2. devh users (stored in their Drive) have no cap.
@@ -189,6 +191,7 @@ async fn main() -> anyhow::Result<()> {
         listen: env_or("LISTEN", "127.0.0.1:18103"),
         public_url: env_or("PUBLIC_URL", "https://pass.devh.in").trim_end_matches('/').to_string(),
         verify_url: env_or("VERIFY_URL", "https://verify.devh.in").trim_end_matches('/').to_string(),
+        verify_api: env_or("VERIFY_API", &env_or("VERIFY_URL", "https://verify.devh.in")).trim_end_matches('/').to_string(),
         verify_client_id: std::env::var("VERIFY_CLIENT_ID").context("VERIFY_CLIENT_ID")?,
         verify_client_secret: std::env::var("VERIFY_CLIENT_SECRET").context("VERIFY_CLIENT_SECRET")?,
         quota: env_or("QUOTA_BYTES", &(1u64 << 20).to_string()).parse().context("QUOTA_BYTES")?,
