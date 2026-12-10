@@ -40,7 +40,7 @@ export default defineConfig({
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {
-            gecko: { id: "pass@devh.in", strict_min_version: "128.0", data_collection_permissions: { required: ["none"] } },
+            gecko: { id: "pass@devh.in", strict_min_version: "128.0", data_collection_permissions: { required: ["authenticationInfo", "personallyIdentifyingInfo"] } },
           },
         }
       : {}),
