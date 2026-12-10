@@ -258,7 +258,7 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
         if mode == "app" && next == "ext" {
             Redirect::to(&format!("{}/auth/ext-done?error={e}", st.cfg.public_url)).into_response()
         } else if mode == "app" {
-            Redirect::to(&format!("{}?error={e}", st.cfg.app_redirect)).into_response()
+            to_app(&st, &format!("error={e}"), "Sign-in didn't finish")
         } else {
             Redirect::to(&format!("/?error={e}")).into_response()
         }
@@ -307,13 +307,15 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
                 .bind(now_ms())
                 .execute(&st.db)
                 .await?;
-            let to = if next == "ext" { format!("{}/auth/ext-done", st.cfg.public_url) } else { st.cfg.app_redirect.clone() };
-            Ok(Redirect::to(&format!("{to}?code={code}")).into_response())
+            if next == "ext" {
+                return Ok(Redirect::to(&format!("{}/auth/ext-done?code={code}", st.cfg.public_url)).into_response());
+            }
+            Ok(to_app(&st, &format!("code={code}"), "You're signed in"))
         }
         "link" | "link-app" => {
             let back = |r: &str| -> Response {
                 if mode == "link-app" {
-                    Redirect::to(&format!("{}?linked={r}", st.cfg.app_redirect)).into_response()
+                    to_app(&st, &format!("linked={r}"), "Back to the app")
                 } else {
                     Redirect::to(&format!("/settings?linked={r}")).into_response()
                 }
@@ -467,4 +469,32 @@ pub fn spawn_janitor(st: State) {
             tokio::time::sleep(std::time::Duration::from_secs(600)).await;
         }
     });
+}
+
+/// Hands a result to the Android app. Not a redirect: Chrome drops a redirect to
+/// an app's scheme at the end of a form post (Verify's "Yes"), so the person
+/// was left on a blank tab and a second tap found the sign-in used. This page
+/// tries to open the app and has a button that always does (a tap is a gesture).
+fn to_app(st: &State, query: &str, title: &str) -> Response {
+    let target = format!("{}?{query}", st.cfg.app_redirect);
+    // intent:// on Android opens exactly this app; other browsers get the plain scheme
+    let intent = match target.split_once("://") {
+        Some((scheme, rest)) => format!("intent://{rest}#Intent;scheme={scheme};package={};end", st.cfg.app_package),
+        None => target.clone(),
+    };
+    let esc = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta http-equiv="refresh" content="0;url={i}"><title>devh Pass</title>
+<style>body{{font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}}
+h1{{font-size:20px;margin:0 0 8px}}p{{color:#888;margin:0 0 24px}}a.b{{display:inline-block;background:#0e7490;color:#fff;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:600}}
+small{{display:block;margin-top:16px}}small a{{color:#888}}</style></head>
+<body><main><h1>{t}</h1><p>Open SexyWallet to carry on.</p><a class="b" href="{i}">Open SexyWallet</a><small><a href="{p}">Not on Android?</a></small></main></body></html>"#,
+        i = esc(&intent),
+        p = esc(&target),
+        t = esc(title),
+    );
+    let mut r = axum::response::Html(html).into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    r
 }
