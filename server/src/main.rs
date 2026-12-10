@@ -34,8 +34,6 @@ pub struct Config {
     pub quota: u64,
     /// Where the app is sent back after signing in.
     pub app_redirect: String,
-    /// The Android app's package, for intent:// links that open it.
-    pub app_package: String,
 }
 
 pub struct Inner {
@@ -198,7 +196,6 @@ async fn main() -> anyhow::Result<()> {
         verify_client_secret: std::env::var("VERIFY_CLIENT_SECRET").context("VERIFY_CLIENT_SECRET")?,
         quota: env_or("QUOTA_BYTES", &(1u64 << 20).to_string()).parse().context("QUOTA_BYTES")?,
         app_redirect: env_or("APP_REDIRECT", "sexywallet://pass/callback"),
-        app_package: env_or("APP_PACKAGE", "dev.sexywallet"),
     };
     let db_path = env_or("DB_PATH", "/var/lib/devh-pass/pass.db");
     let db = SqlitePoolOptions::new()

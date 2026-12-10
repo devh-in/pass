@@ -476,12 +476,9 @@ pub fn spawn_janitor(st: State) {
 /// was left on a blank tab and a second tap found the sign-in used. This page
 /// tries to open the app and has a button that always does (a tap is a gesture).
 fn to_app(st: &State, query: &str, title: &str) -> Response {
+    // the plain scheme: an intent:// link naming the package sends browsers that can't see other apps
+    // (Android 11+ package visibility, e.g. Firefox) to the Play Store
     let target = format!("{}?{query}", st.cfg.app_redirect);
-    // intent:// on Android opens exactly this app; other browsers get the plain scheme
-    let intent = match target.split_once("://") {
-        Some((scheme, rest)) => format!("intent://{rest}#Intent;scheme={scheme};package={};end", st.cfg.app_package),
-        None => target.clone(),
-    };
     let esc = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -489,9 +486,8 @@ fn to_app(st: &State, query: &str, title: &str) -> Response {
 <style>body{{font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}}
 h1{{font-size:20px;margin:0 0 8px}}p{{color:#888;margin:0 0 24px}}a.b{{display:inline-block;background:#0e7490;color:#fff;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:600}}
 small{{display:block;margin-top:16px}}small a{{color:#888}}</style></head>
-<body><main><h1>{t}</h1><p>Open SexyWallet to carry on.</p><a class="b" href="{i}">Open SexyWallet</a><small><a href="{p}">Not on Android?</a></small></main></body></html>"#,
-        i = esc(&intent),
-        p = esc(&target),
+<body><main><h1>{t}</h1><p>Open SexyWallet to carry on.</p><a class="b" href="{i}">Open SexyWallet</a></main></body></html>"#,
+        i = esc(&target),
         t = esc(title),
     );
     let mut r = axum::response::Html(html).into_response();
