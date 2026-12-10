@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+
+name="devh-pass"
+description="devh Pass (pass.devh.in, encrypted vault sync)"
+command="/opt/devh-pass/devh-pass"
+command_user="devh-pass"
+directory="/opt/devh-pass"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/devh-pass.log"
+error_log="/var/log/devh-pass.log"
+supervisor=supervise-daemon
+respawn_delay=2
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	export DEVH_PASS_ENV=/etc/devh-pass/env
+	checkpath -f -o devh-pass /var/log/devh-pass.log
+}

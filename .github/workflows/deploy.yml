@@ -1,0 +1,40 @@
+# Deploys to the devh server on every push to main (and by hand from the Actions tab).
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - name: Web
+        working-directory: web
+        run: bun install --frozen-lockfile && bun run build
+      - name: Rust (static musl)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "server -> target"
+      - name: Build
+        working-directory: server
+        run: cargo build --release --target x86_64-unknown-linux-musl
+      - name: SSH to the server
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN" >> ~/.ssh/known_hosts
+          printf 'Host vps-root\n  HostName 178.105.80.149\n  User satya-root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+      - name: Deploy
+        run: ./deploy.sh

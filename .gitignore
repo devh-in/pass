@@ -1,0 +1,6 @@
+target/
+server/target/
+web/node_modules/
+web/dist/
+.env
+!.env.example
