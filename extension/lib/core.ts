@@ -252,6 +252,7 @@ class Engine {
     if (persist) await session.set({ vk: b64(raw) })
     this.key = key
     await this.decryptAll()
+    await this.keepLosers()
     await this.touch()
     this.changed()
   }
@@ -567,6 +568,7 @@ class Engine {
     this.vault.created = false
     this.vault.account = this.auth?.account
     await local.set({ vault: this.vault, pending: this.pending })
+    if (this.losers.length) await local.set({ losers: [...((await get<{ id: string; blob: string }[]>(local, "losers")) ?? []), ...this.losers.splice(0)] })
     if (this.key) {
       const before = this.failed
       await Promise.all(touched.map((id) => this.decryptOne(id)))
@@ -576,6 +578,7 @@ class Engine {
         this.rekeyed = true
         await local.set({ rekeyed: true })
       }
+      await this.keepLosers()
     }
     this.changed()
   }
@@ -647,11 +650,41 @@ class Engine {
     this.vault.recs[x.id] = { rev: x.rev, updated: x.updated, deleted: x.deleted, blob: x.deleted ? "" : b64(x.blob) }
     const p = this.pending[x.id]
     if (p && x.rev > p.base) {
-      // changed on another device too: the later edit wins
-      if (x.updated >= p.updated) delete this.pending[x.id]
-      else p.base = x.rev
+      // changed on another device too: the later edit wins the item, and the other one is kept as a copy (made
+      // when the vault is open, see [keepLosers]), so nothing typed anywhere is lost
+      const mineWins = p.updated > x.updated
+      const loser = mineWins ? (x.deleted ? "" : b64(x.blob)) : p.deleted ? "" : p.blob
+      const winner = mineWins ? (p.deleted ? "" : p.blob) : x.deleted ? "" : b64(x.blob)
+      if (loser && loser !== winner && x.id !== META_ID && !x.id.startsWith("snap:")) this.losers.push({ id: x.id, blob: loser })
+      if (mineWins) p.base = x.rev
+      else delete this.pending[x.id]
     }
     touched.push(x.id)
+  }
+
+  /** Edits that lost to a later one on another device: kept as copies of the item. */
+  private losers: { id: string; blob: string }[] = []
+
+  private async keepLosers() {
+    const stash = [...((await get<{ id: string; blob: string }[]>(local, "losers")) ?? []), ...this.losers]
+    this.losers = []
+    if (!stash.length) return
+    if (!this.key) return void (await local.set({ losers: stash }))
+    await local.remove("losers")
+    const strip = (i: Item) => JSON.stringify({ ...i, id: "", updated: 0, lastUsed: 0 })
+    for (const l of stash) {
+      let it: Item
+      try {
+        it = await unpackJson<Item>(await open(this.key, b64d(l.blob), itemAad(l.id)))
+      } catch {
+        continue
+      }
+      const now = this.items.get(l.id)
+      if (now && strip(now) === strip({ ...it, id: l.id })) continue
+      // the same edit already kept as a copy (e.g. from another device)
+      if ([...this.items.values()].some((x) => x.id !== l.id && strip(x) === strip({ ...it, title: `${it.title || "Item"} (other edit)` }))) continue
+      await this.save({ ...it, id: randomId(16), title: `${it.title || "Item"} (other edit)` }, { keepUpdated: true })
+    }
   }
 
   /** Sends what changed here. False when nothing more can be done this round. */
