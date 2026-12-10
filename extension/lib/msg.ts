@@ -22,6 +22,8 @@ export type Status = {
   /** The master password was changed on another device: unlock with the new one. */
   rekeyed: boolean
   count: number
+  /** The account has another vault than this browser's (with [theirs] items): keep which? */
+  merge: { theirs: number } | null
 }
 
 /** What a page's content script may know: titles only, never secrets. */

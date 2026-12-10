@@ -1,5 +1,7 @@
 // The vault, held by the background: the encrypted records (storage.local), the unlocked vault key (storage.session,
 // gone when the browser closes), the decrypted items (memory), and sync with pass.devh.in.
+// A vault works without an account (kept in this browser only); signing in syncs it, like the app: an account with
+// no vault takes this one, an account with another vault asks which to keep (see [Offer]).
 import { browser } from "wxt/browser"
 import {
   aesKey, b64, b64d, deriveMasterKey, itemAad, META_AAD, META_ID, open, packJson, seal, unpackJson, unwrapRaw, WRAP_AAD, WrongPassword,
@@ -15,7 +17,10 @@ import { argon2id } from "hash-wasm"
 type Rec = { rev: number; updated: number; deleted: boolean; blob: string }
 type Pending = { base: number; updated: number; deleted: boolean; blob: string }
 type Auth = { token: string; account: string; emails: string[]; devh?: string | null }
-type VaultState = { keys: Keys | null; rev: number; recs: Record<string, Rec>; created?: boolean }
+/** [account]: the pass.devh.in account [rev] and [recs] belong to; absent for a vault made without one. */
+type VaultState = { keys: Keys | null; rev: number; recs: Record<string, Rec>; created?: boolean; account?: string }
+/** The account has a different vault than this browser's, which has items of its own: the person picks. */
+type Offer = { keys: Keys; rev: number; records: WireRecord[] }
 
 const local = browser.storage.local
 const session = browser.storage.session
@@ -48,6 +53,7 @@ class Engine {
   lastSync = 0
   rekeyed = false
   used: Record<string, number> = {}
+  offer: Offer | null = null
 
   onChange(f: () => void) {
     this.listeners.add(f)
@@ -84,7 +90,7 @@ class Engine {
       signedIn: !!this.auth,
       emails: this.auth?.emails ?? [],
       devh: this.auth?.devh ?? null,
-      vault: this.vault.keys ? "ready" : this.auth && this.lastSync ? "none" : "unknown",
+      vault: this.vault.keys ? "ready" : !this.auth || this.lastSync ? "none" : "unknown",
       locked: !this.key,
       hasPin: false,
       syncing: this.syncing,
@@ -92,11 +98,16 @@ class Engine {
       error: this.error,
       rekeyed: this.rekeyed,
       count: [...this.items.values()].filter((i) => !i.deletedAt).length,
+      merge: this.offer ? { theirs: this.offer.records.filter((r) => !r.deleted && r.id !== META_ID && !r.id.startsWith("snap:")).length } : null,
     }
   }
 
   get signedIn() {
     return !!this.auth
+  }
+  /** There's a vault in this browser (synced or local only). */
+  get hasVault() {
+    return !!this.vault.keys
   }
   get account() {
     return this.auth?.account ?? ""
@@ -162,6 +173,7 @@ class Engine {
     this.changed()
   }
 
+  /** Stops syncing; the vault stays in this browser (like the app). */
   async signOut() {
     try {
       await this.api("/auth/logout", { method: "POST" })
@@ -171,15 +183,26 @@ class Engine {
     await this.forget()
   }
 
-  /** Drops the account and everything of it on this browser. */
+  /** Drops the account (not the vault). */
   async forget() {
     this.auth = null
+    this.offer = null
+    this.lastSync = 0
+    this.error = null
+    await local.remove(["auth", "lastSync"])
+    this.changed()
+  }
+
+  /** Deletes this browser's vault (the synced copy on pass.devh.in stays). */
+  async wipe() {
     this.vault = { keys: null, rev: 0, recs: {} }
     this.pending = {}
-    this.lastSync = 0
+    this.offer = null
     this.rekeyed = false
     this.used = {}
-    await local.remove(["auth", "vault", "pending", "lastSync", "rekeyed", "used", "pin"])
+    this.lastSync = 0
+    await local.remove(["vault", "pending", "lastSync", "rekeyed", "used", "pin"])
+    await session.remove("pin")
     await this.lock()
   }
 
@@ -384,23 +407,25 @@ class Engine {
     this.changed()
   }
 
-  /** A new vault, when the account has none yet: the same scheme the app uses. */
+  /** A new vault: for the signed-in account when it has none yet, or in this browser only. Same scheme as the app. */
   async create(password: string) {
-    if (!this.auth) throw new Error("Sign in first")
-    await this.sync()
-    if (this.vault.keys) throw new Error("This account already has a vault. Unlock it with its master password.")
+    if (this.vault.keys) throw new Error("There's a vault here already")
+    if (this.auth) {
+      await this.sync()
+      if (this.vault.keys) throw new Error("This account already has a vault. Unlock it with its master password.")
+    }
     const kdf: Kdf = { alg: "argon2id", m: 49152, t: 3, p: 2, salt: b64(crypto.getRandomValues(new Uint8Array(16))) }
     const mk = await deriveMasterKey(password, kdf)
     const raw = crypto.getRandomValues(new Uint8Array(32))
     const wrappedKey = b64(await seal(await aesKey(mk), raw, WRAP_AAD))
     mk.fill(0)
-    this.vault = { keys: { vaultId: randomId(16), kdf, wrappedKey }, rev: 0, recs: {}, created: true }
+    this.vault = { keys: { vaultId: randomId(16), kdf, wrappedKey }, rev: 0, recs: {}, created: true, account: this.auth?.account }
     await local.set({ vault: this.vault })
     await this.useKey(raw, true)
     raw.fill(0)
     this.pending[META_ID] = { base: 0, updated: Date.now(), deleted: false, blob: b64(await seal(this.key!, await packJson({}), META_AAD)) }
     await local.set({ pending: this.pending })
-    await this.push()
+    if (this.auth) await this.push()
   }
 
   // ---------- sync ----------
@@ -426,7 +451,7 @@ class Engine {
     try {
       for (let round = 0; round < 4; round++) {
         await this.pull()
-        if (!Object.keys(this.pending).length) break
+        if (this.offer || !Object.keys(this.pending).length) break
         if (!(await this.push())) break
       }
       this.error = null
@@ -441,19 +466,50 @@ class Engine {
     }
   }
 
+  /** This browser's vault has not met the signed-in account yet (made without one, or under another). */
+  private get firstContact() {
+    return !!this.vault.keys && !!this.auth && this.vault.account !== this.auth.account
+  }
+
+  /** Items this browser holds, not counting the meta record. */
+  private get localCount() {
+    const ids = new Set([...Object.keys(this.vault.recs).filter((id) => !this.vault.recs[id].deleted), ...Object.keys(this.pending).filter((id) => !this.pending[id].deleted)])
+    return [...ids].filter((id) => id !== META_ID && !id.startsWith("snap:")).length
+  }
+
+  /** Everything held here becomes new to the server: the account has no vault, this one goes up with its keys. */
+  private uploadAll() {
+    for (const [id, r] of Object.entries(this.vault.recs)) {
+      if (r.deleted || this.pending[id]) continue
+      this.pending[id] = { base: 0, updated: r.updated, deleted: false, blob: r.blob }
+    }
+    for (const p of Object.values(this.pending)) p.base = 0
+    for (const id of Object.keys(this.pending)) if (this.pending[id].deleted) delete this.pending[id]
+    this.vault = { ...this.vault, rev: 0, recs: {}, created: true, account: this.auth?.account }
+  }
+
   private async pull() {
-    const r = await this.api(`/api/vault?since=${this.vault.keys ? this.vault.rev : 0}`)
+    const first = this.firstContact
+    const r = await this.api(`/api/vault?since=${this.vault.keys && !first ? this.vault.rev : 0}`)
     if (r.status === 204) return
     const { header, records } = decodeVault(await r.arrayBuffer())
+    this.offer = null
     if (!header.keys) {
-      // the account has no vault on the server
-      if (!this.vault.created) this.vault = { keys: null, rev: 0, recs: {} }
-      await local.set({ vault: this.vault })
+      // the account has no vault on the server: this browser's (if any) becomes it
+      if (this.vault.keys && (first || !this.vault.created)) this.uploadAll()
+      else if (!this.vault.created) this.vault = { keys: null, rev: 0, recs: {} }
+      await local.set({ vault: this.vault, pending: this.pending })
       return
     }
     const old = this.vault.keys
+    if (old && old.vaultId !== header.keys.vaultId && this.localCount > 0) {
+      // two different vaults, both with items: ask
+      this.offer = { keys: header.keys, rev: header.rev, records }
+      this.changed()
+      return
+    }
     if (!old || old.vaultId !== header.keys.vaultId) {
-      // a different vault than the one held here: start over from the server's
+      // a different vault than the (empty) one held here: take the server's
       if (old) {
         this.pending = {}
         await local.set({ pending: {} })
@@ -470,6 +526,7 @@ class Engine {
     for (const x of records) this.take(x, touched)
     this.vault.rev = header.rev
     this.vault.created = false
+    this.vault.account = this.auth?.account
     await local.set({ vault: this.vault, pending: this.pending })
     if (this.key) {
       const before = this.failed
@@ -482,6 +539,69 @@ class Engine {
       }
     }
     this.changed()
+  }
+
+  /**
+   * Settles [offer]. "merge": this browser joins the account's vault, bringing its items (needs that vault's master
+   * password, which becomes the one here); an item both have, changed apart, is kept twice. "server": this browser's
+   * vault is replaced by the account's. "browser": the account's vault is deleted and this browser's goes up.
+   */
+  async settle(mode: "merge" | "server" | "browser", password?: string) {
+    const o = this.offer
+    if (!o) return
+    if (mode === "browser") {
+      await this.api("/api/vault", { method: "DELETE" })
+      this.offer = null
+      this.uploadAll()
+      await local.set({ vault: this.vault, pending: this.pending })
+      return this.sync()
+    }
+    if (mode === "server") {
+      this.offer = null
+      this.pending = {}
+      this.vault = { keys: o.keys, rev: 0, recs: {}, account: this.auth?.account }
+      await local.set({ vault: this.vault, pending: {} })
+      await this.lock()
+      return this.sync()
+    }
+    if (!this.key) throw new Error("Unlock this browser's vault first")
+    const raw = await unwrapRaw(password ?? "", o.keys.kdf, o.keys.wrappedKey)
+    const theirKey = await aesKey(raw)
+    // what the account's vault holds, to skip items it has already
+    const theirs = new Map<string, Item>()
+    let theirMeta: Meta = {}
+    for (const r of o.records) {
+      if (r.deleted || !r.blob.length || r.id.startsWith("snap:")) continue
+      try {
+        if (r.id === META_ID) theirMeta = await unpackJson<Meta>(await open(theirKey, r.blob, META_AAD))
+        else theirs.set(r.id, await unpackJson<Item>(await open(theirKey, r.blob, itemAad(r.id))))
+      } catch {
+        /* unreadable: leave it */
+      }
+    }
+    const same = (a: Item, b: Item) => JSON.stringify({ ...a, updated: 0, lastUsed: 0 }) === JSON.stringify({ ...b, updated: 0, lastUsed: 0 })
+    const print = (i: Item) => [i.kind ?? "LOGIN", (i.title ?? "").toLowerCase(), (i.username ?? "").toLowerCase(), i.password ?? "", (i.uris ?? []).join(" ")].join("\u0000")
+    const prints = new Set([...theirs.values()].map(print))
+    const pending: Record<string, Pending> = {}
+    for (const mine of this.items.values()) {
+      const there = theirs.get(mine.id)
+      if (there && same(there, mine)) continue
+      if (!there && prints.has(print(mine))) continue
+      const item = there ? { ...mine, id: randomId(16), title: `${mine.title || "Item"} (this browser)` } : mine
+      pending[item.id] = { base: 0, updated: item.updated ?? Date.now(), deleted: false, blob: b64(await seal(theirKey, await packJson(item), itemAad(item.id))) }
+    }
+    const folders = [...new Set([...(theirMeta.folders ?? []), ...(this.meta.folders ?? [])])]
+    const metaRec = o.records.find((r) => r.id === META_ID)
+    pending[META_ID] = { base: metaRec?.rev ?? 0, updated: Date.now(), deleted: false, blob: b64(await seal(theirKey, await packJson({ ...theirMeta, folders }), META_AAD)) }
+    this.offer = null
+    this.pending = pending
+    this.vault = { keys: o.keys, rev: 0, recs: {}, account: this.auth?.account }
+    await local.set({ vault: this.vault, pending: this.pending })
+    await session.remove("pin")
+    await local.remove("pin")
+    await this.useKey(raw, true)
+    raw.fill(0)
+    return this.sync()
   }
 
   private take(x: WireRecord, touched: string[]) {
@@ -509,11 +629,9 @@ class Engine {
       res = await (await this.api("/api/vault", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: body as BodyInit })).json()
     } catch (e) {
       if (e instanceof ApiErr && e.code === "other_vault") {
-        // replaced elsewhere: what's here can't go there
-        this.vault = { keys: null, rev: 0, recs: {} }
-        this.pending = {}
-        await local.set({ vault: this.vault, pending: {} })
-        await this.lock()
+        // the account's vault was replaced elsewhere: meet it as new (keeps what's here, may ask)
+        this.vault.account = undefined
+        await local.set({ vault: this.vault })
         return true
       }
       if (e instanceof ApiErr && e.code === "keys_changed") return true
@@ -528,6 +646,7 @@ class Engine {
     }
     this.vault.rev = Math.max(this.vault.rev, res.rev)
     this.vault.created = false
+    this.vault.account = this.auth?.account
     await local.set({ vault: this.vault, pending: this.pending })
     return res.conflicts.length > 0
   }

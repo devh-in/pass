@@ -1,7 +1,8 @@
 import * as React from "react"
 import { browser } from "wxt/browser"
 import { send, type Settings, type Status } from "@/lib/msg"
-import type { UriMatch } from "@/lib/model"
+import type { Item as VaultItem, UriMatch } from "@/lib/model"
+import { download, exportName, toBitwardenJson } from "@/lib/export"
 import { Button, Input, Secret, Toggle, ago } from "@/components/ui"
 import { useStatus } from "@/components/hooks"
 import { TrashI } from "@/components/icons"
@@ -19,21 +20,30 @@ export function SettingsView() {
   if (!s || !status) return null
   return (
     <div className="flex flex-col gap-4 p-3">
-      <Section title="Account">
-        <div className="px-3 py-1">
-          {status.emails.map((e) => (
-            <div key={e} className="truncate text-sm">
-              {e}
+      {status.signedIn ? (
+        <Section title="Account">
+          <div className="px-3 py-1">
+            {status.emails.map((e) => (
+              <div key={e} className="truncate text-sm">
+                {e}
+              </div>
+            ))}
+            <div className="mt-1 text-xs text-muted-foreground">
+              {status.syncing ? "Syncing…" : `Synced ${ago(status.lastSync)}`} · {status.count} items
             </div>
-          ))}
-          <div className="mt-1 text-xs text-muted-foreground">
-            {status.syncing ? "Syncing…" : `Synced ${ago(status.lastSync)}`} · {status.count} items
           </div>
-        </div>
-        <Item onClick={() => void send({ t: "sync" })}>Sync now</Item>
-        <Item onClick={() => void openWeb("/settings")}>Addresses, devices and storage</Item>
-        <Item onClick={() => void openWeb("/")}>Open pass.devh.in</Item>
-      </Section>
+          <Item onClick={() => void send({ t: "sync" })}>Sync now</Item>
+          <Item onClick={() => void openWeb("/settings")}>Addresses, devices and storage</Item>
+          <Item onClick={() => void openWeb("/")}>Open pass.devh.in</Item>
+        </Section>
+      ) : (
+        <Section title="Sync">
+          <div className="px-3 py-1 text-xs leading-relaxed text-muted-foreground">
+            {status.count} items, kept in this browser only. Sign in to pass.devh.in to have them on your phone (SexyWallet) and other browsers, end-to-end encrypted.
+          </div>
+          <Item onClick={() => void send({ t: "signIn" }).then(() => window.close())}>Sign in to sync</Item>
+        </Section>
+      )}
 
       <Section title="Locking">
         <Row label="Lock after">
@@ -102,8 +112,19 @@ export function SettingsView() {
 
       <Section title="Vault">
         <Export />
-        <Item danger onClick={() => confirm("Sign out of devh Pass in this browser?") && void send({ t: "signOut" })}>
-          Sign out
+        {status.signedIn && (
+          <Item danger onClick={() => confirm("Stop syncing this browser? Its vault stays here.") && void send({ t: "signOut" })}>
+            Sign out (stop syncing)
+          </Item>
+        )}
+        <Item
+          danger
+          onClick={() =>
+            confirm(status.signedIn ? "Delete the vault from this browser? The synced copy on pass.devh.in stays." : "Delete this vault? It's only in this browser: export it first if you want to keep anything.") &&
+            void send({ t: "wipe" })
+          }
+        >
+          Delete this browser's vault
         </Item>
       </Section>
       <p className="px-1 pb-2 text-center text-[11px] text-muted-foreground">devh Pass {browser.runtime.getManifest().version}</p>
@@ -197,19 +218,15 @@ function Export() {
   const [err, setErr] = React.useState("")
   const go = async () => {
     if (!(await send<boolean>({ t: "verify", pw }).catch(() => false))) return setErr("That's not the master password")
-    const { items } = await send<{ items: unknown[] }>({ t: "items" })
-    const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), format: "devh-pass-v1", items }, null, 2)], { type: "application/json" })
-    const a = document.createElement("a")
-    a.href = URL.createObjectURL(blob)
-    a.download = `devh-pass-export-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
+    const { items } = await send<{ items: VaultItem[] }>({ t: "items" })
+    download(exportName(), toBitwardenJson(items))
     setAsk(false)
     setPw("")
   }
-  if (!ask) return <Item onClick={() => setAsk(true)}>Export (unencrypted JSON)</Item>
+  if (!ask) return <Item onClick={() => setAsk(true)}>Export (Bitwarden JSON)</Item>
   return (
     <div className="flex flex-col gap-2 px-3 py-1.5">
-      <p className="text-xs text-muted-foreground">The file holds every password in plain text.</p>
+      <p className="text-xs text-muted-foreground">Bitwarden's JSON: SexyWallet, Bitwarden and most password managers import it. Everything in it is readable.</p>
       <Secret value={pw} onChange={(v) => (setPw(v), setErr(""))} autoFocus placeholder="Master password" onEnter={go} />
       {err && <p className="text-xs text-destructive">{err}</p>}
       <Button disabled={!pw} onClick={go}>

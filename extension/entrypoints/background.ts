@@ -141,6 +141,10 @@ async function handle(m: Msg, s: Sender): Promise<unknown> {
       return engine.lock()
     case "create":
       return engine.create(String(m.pw))
+    case "settle":
+      return engine.settle(m.mode as "merge" | "server" | "browser", m.pw ? String(m.pw) : undefined)
+    case "wipe":
+      return engine.wipe()
     case "sync":
       return engine.sync()
     case "touch":
@@ -215,7 +219,7 @@ async function pageMessage(m: Msg, s: Sender): Promise<unknown> {
       const bar = barTok && (await slotGet<BarSlot>(barTok)) && Date.now() - (await slotGet<BarSlot>(barTok))!.created < 120_000 ? barTok : null
       return {
         locked: !engine.key,
-        signedIn: engine.signedIn && engine.status().vault === "ready",
+        signedIn: engine.hasVault,
         inlineMenu: st.inlineMenu && !neverHere(url),
         menuOnFocus: st.menuOnFocus,
         savePrompts: st.savePrompts && !neverHere(url),
@@ -382,7 +386,7 @@ async function buildMenus(logins: Item[]) {
   const ctx = ["page", "editable", "frame", "selection"] as ["page", "editable", "frame", "selection"]
   browser.contextMenus.create({ id: "root", title: "devh Pass", contexts: ctx })
   if (!engine.key) {
-    browser.contextMenus.create({ id: "unlock", parentId: "root", title: engine.signedIn ? "Unlock…" : "Sign in…", contexts: ctx })
+    browser.contextMenus.create({ id: "unlock", parentId: "root", title: engine.hasVault ? "Unlock…" : "Set up devh Pass…", contexts: ctx })
     return
   }
   const sub = (id: string, title: string, list: Item[]) => {
@@ -414,7 +418,7 @@ async function menuData(token: string) {
   const s = await slotGet<MenuSlot>(token)
   if (!s) throw new Error("expired")
   await engine.touch()
-  const base = { kind: s.kind, host: hostOf(s.url), locked: !engine.key, signedIn: engine.signedIn, hasPin: await engine.hasPin(), favicons: engine.settings.favicons }
+  const base = { kind: s.kind, host: hostOf(s.url), locked: !engine.key, signedIn: engine.hasVault, hasPin: await engine.hasPin(), favicons: engine.settings.favicons }
   if (!engine.key) return { ...base, items: [], passkeys: [] }
   const all = [...engine.items.values()].filter((i) => !i.deletedAt)
   const logins = loginsFor(all, s.url, engine.settings.defaultMatch)
@@ -466,7 +470,7 @@ function neverHere(url: string) {
 }
 
 async function capture(tabId: number, frameId: number, url: string, username: string, password: string) {
-  if (!password || !engine.settings.savePrompts || neverHere(url) || !/^https?:/.test(url) || !engine.signedIn) return null
+  if (!password || !engine.settings.savePrompts || neverHere(url) || !/^https?:/.test(url) || !engine.hasVault) return null
   let type: "add" | "update" = "add"
   let id: string | undefined
   if (engine.key) {
@@ -533,7 +537,7 @@ async function conditionalFor(tabId: number, frameId: number): Promise<{ token: 
 }
 
 async function pkRequest(tabId: number, frameId: number, url: string, s: Sender, type: "create" | "get", options: CreateOptions | GetOptions, conditional: boolean) {
-  if (!engine.settings.passkeys || !engine.signedIn || !engine.status().vault) return { fallback: true }
+  if (!engine.settings.passkeys || !engine.hasVault) return { fallback: true }
   let u: URL
   try {
     u = new URL(url)
