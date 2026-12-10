@@ -1,0 +1,23 @@
+# Builds the browser extension (Chrome and Firefox, MV3) and keeps the zips as artifacts.
+name: extension
+on:
+  push:
+    branches: [main]
+    paths: ["extension/**", ".github/workflows/extension.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx tsc --noEmit
+      - run: bun run zip && bun run zip:firefox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devh-pass-extension
+          path: extension/.output/*.zip

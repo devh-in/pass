@@ -6,6 +6,7 @@ The web app opens the same vault read-only in a browser after the master passwor
 
 - `server/` Rust (axum), SQLite `/var/lib/devh-pass/pass.db` (accounts, addresses, sessions), port 18103.
 - `web/` Vite/React, embedded into the binary.
+- `extension/` the Chrome/Firefox extension (MV3, WXT): fill, save, passkeys, generator, full vault. See its README.
 
 ## Storage
 
@@ -22,7 +23,7 @@ wrapped by an Argon2id key from the master password. See `server/src/format.rs` 
 | | |
 |---|---|
 | `GET /auth/login?next` | web sign-in (Verify) → cookie `pass_sid` |
-| `GET /auth/app?nonce&device` | app sign-in → `sexywallet://pass/callback?code` → `POST /api/app/token {code, nonce}` → bearer token |
+| `GET /auth/app?nonce&device[&to=ext]` | app sign-in → `sexywallet://pass/callback?code` (extension: `/auth/ext-done?code`, read from the tab) → `POST /api/app/token {code, nonce}` → bearer token |
 | `GET /auth/link[?ticket]` | add an address (`POST /api/link-ticket` gives the app a ticket URL) |
 | `GET /api/me` | addresses, devices, storage |
 | `GET /api/vault?since=N` | 204, or a PSV1 body of records newer than N |

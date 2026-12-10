@@ -168,6 +168,9 @@ pub struct AppQ {
     nonce: String,
     #[serde(default)]
     device: String,
+    /// "ext": the browser extension, which watches for /auth/ext-done in the tab instead of an app link.
+    #[serde(default)]
+    to: String,
 }
 
 /// GET /auth/app?nonce&device: sign-in for the phone app, which gets its code back at APP_REDIRECT.
@@ -175,7 +178,19 @@ pub async fn app(St(st): St<State>, Query(q): Query<AppQ>) -> ApiResult<Response
     if q.nonce.len() < 16 || q.nonce.len() > 100 {
         return Err(ApiError::bad("nonce", "Missing nonce"));
     }
-    start_flow(&st, "app", "", "", &hash(&q.nonce), &q.device).await
+    let to = if q.to == "ext" { "ext" } else { "" };
+    start_flow(&st, "app", "", to, &hash(&q.nonce), &q.device).await
+}
+
+/// GET /auth/ext-done: where the extension's sign-in tab lands; the extension reads the code and closes the tab.
+pub async fn ext_done() -> Response {
+    let mut r = axum::response::Html(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>devh Pass</title>\
+         <body style='font:16px system-ui;display:grid;place-items:center;height:90vh;color:#888'>Signed in to devh Pass. You can close this tab.</body>",
+    )
+    .into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
 }
 
 #[derive(Deserialize)]
@@ -240,7 +255,9 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
     };
     let _ = created;
     let fail = |e: &str| -> Response {
-        if mode == "app" {
+        if mode == "app" && next == "ext" {
+            Redirect::to(&format!("{}/auth/ext-done?error={e}", st.cfg.public_url)).into_response()
+        } else if mode == "app" {
             Redirect::to(&format!("{}?error={e}", st.cfg.app_redirect)).into_response()
         } else {
             Redirect::to(&format!("/?error={e}")).into_response()
@@ -290,7 +307,8 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
                 .bind(now_ms())
                 .execute(&st.db)
                 .await?;
-            Ok(Redirect::to(&format!("{}?code={code}", st.cfg.app_redirect)).into_response())
+            let to = if next == "ext" { format!("{}/auth/ext-done", st.cfg.public_url) } else { st.cfg.app_redirect.clone() };
+            Ok(Redirect::to(&format!("{to}?code={code}")).into_response())
         }
         "link" | "link-app" => {
             let back = |r: &str| -> Response {

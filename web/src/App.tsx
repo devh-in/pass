@@ -22,6 +22,21 @@ const ERRORS: Record<string, string> = {
   expired: "That sign-in took too long. Try again.",
 }
 
+/** devh users pick Pass's colour on profile.devh.in; everyone else gets the default. */
+async function applyAccent(email: string) {
+  try {
+    const r = await fetch(`https://profile.devh.in/api/public?email=${encodeURIComponent(email)}`)
+    if (!r.ok) return
+    const c = (await r.json())?.accents?.pass
+    if (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c)) {
+      document.documentElement.style.setProperty("--primary", c)
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", c)
+    }
+  } catch {
+    /* default colour */
+  }
+}
+
 export function Brand({ className = "" }: { className?: string }) {
   return (
     <div className={`flex items-center gap-2 font-heading font-semibold tracking-tight ${className}`}>
@@ -152,6 +167,7 @@ export default function App() {
     try {
       const m = await api.me()
       setMe(m)
+      if (m.devh) void applyAccent(m.devh)
       const buf = await api.vault()
       setData(decodeVault(buf))
       setState("ready")

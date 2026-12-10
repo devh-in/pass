@@ -22,6 +22,7 @@ pub fn router(st: State) -> Router {
         .route("/auth/app", get(auth::app))
         .route("/auth/link", get(auth::link))
         .route("/auth/callback", get(auth::callback))
+        .route("/auth/ext-done", get(auth::ext_done))
         .route("/auth/logout", post(auth::logout))
         .route("/api/app/token", post(auth::app_token))
         .route("/api/link-ticket", post(auth::link_ticket))
@@ -52,7 +53,7 @@ async fn headers(req: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         // wasm-unsafe-eval: Argon2id runs as WebAssembly. Website icons come from the icon service.
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://icons.duckduckgo.com https://profile.devh.in; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://icons.duckduckgo.com https://profile.devh.in; connect-src 'self' https://profile.devh.in; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );
     res
