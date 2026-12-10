@@ -168,9 +168,15 @@ pub struct AppQ {
     nonce: String,
     #[serde(default)]
     device: String,
-    /// "ext": the browser extension, which watches for /auth/ext-done in the tab instead of an app link.
+    /// "ext": the browser extension, which watches for /auth/ext-done in the tab instead of an app link;
+    /// "pass": the public app (DevH Password Manager), whose link is devhpass://; empty: SexyWallet.
     #[serde(default)]
     to: String,
+}
+
+/// Which app a sign-in goes back to: "pass" or "" (SexyWallet).
+fn app_of(s: &str) -> &'static str {
+    if s == "pass" { "pass" } else { "" }
 }
 
 /// GET /auth/app?nonce&device: sign-in for the phone app, which gets its code back at APP_REDIRECT.
@@ -178,7 +184,7 @@ pub async fn app(St(st): St<State>, Query(q): Query<AppQ>) -> ApiResult<Response
     if q.nonce.len() < 16 || q.nonce.len() > 100 {
         return Err(ApiError::bad("nonce", "Missing nonce"));
     }
-    let to = if q.to == "ext" { "ext" } else { "" };
+    let to = if q.to == "ext" { "ext" } else { app_of(&q.to) };
     start_flow(&st, "app", "", to, &hash(&q.nonce), &q.device).await
 }
 
@@ -203,13 +209,14 @@ pub struct LinkQ {
 pub async fn link(St(st): St<State>, h: HeaderMap, Query(q): Query<LinkQ>) -> ApiResult<Response> {
     if !q.ticket.is_empty() {
         // a one-time ticket the app made with its bearer token (the browser tab has no cookie)
-        let row: Option<(String, i64)> = sqlx::query_as("select account, created from flows where state = ? and mode = 'ticket'").bind(hash(&q.ticket)).fetch_optional(&st.db).await?;
+        let row: Option<(String, String, i64)> =
+            sqlx::query_as("select account, next, created from flows where state = ? and mode = 'ticket'").bind(hash(&q.ticket)).fetch_optional(&st.db).await?;
         sqlx::query("delete from flows where state = ?").bind(hash(&q.ticket)).execute(&st.db).await?;
-        let Some((account, created)) = row.filter(|r| now_ms() - r.1 < FLOW_MS) else {
+        let Some((account, app, created)) = row.filter(|r| now_ms() - r.2 < FLOW_MS) else {
             return Ok(Redirect::to("/?error=expired").into_response());
         };
         let _ = created;
-        return start_flow(&st, "link-app", &account, "", "", "").await;
+        return start_flow(&st, "link-app", &account, app_of(&app), "", "").await;
     }
     let mut parts = axum::http::Request::builder().uri("/auth/link").body(()).unwrap().into_parts().0;
     parts.headers = h;
@@ -219,10 +226,22 @@ pub async fn link(St(st): St<State>, h: HeaderMap, Query(q): Query<LinkQ>) -> Ap
     }
 }
 
-/// POST /api/link-ticket (app): a one-time ticket to open /auth/link in a browser tab.
-pub async fn link_ticket(St(st): St<State>, a: Acct) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+pub struct TicketQ {
+    #[serde(default)]
+    app: String,
+}
+
+/// POST /api/link-ticket[?app=pass] (app): a one-time ticket to open /auth/link in a browser tab.
+pub async fn link_ticket(St(st): St<State>, a: Acct, Query(q): Query<TicketQ>) -> ApiResult<Json<Value>> {
     let t = random(24);
-    sqlx::query("insert into flows (state, mode, account, created) values (?, 'ticket', ?, ?)").bind(hash(&t)).bind(&a.account).bind(now_ms()).execute(&st.db).await?;
+    sqlx::query("insert into flows (state, mode, account, next, created) values (?, 'ticket', ?, ?, ?)")
+        .bind(hash(&t))
+        .bind(&a.account)
+        .bind(app_of(&q.app))
+        .bind(now_ms())
+        .execute(&st.db)
+        .await?;
     Ok(Json(json!({"url": format!("{}/auth/link?ticket={t}", st.cfg.public_url)})))
 }
 
@@ -258,7 +277,7 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
         if mode == "app" && next == "ext" {
             Redirect::to(&format!("{}/auth/ext-done?error={e}", st.cfg.public_url)).into_response()
         } else if mode == "app" {
-            to_app(&st, &format!("error={e}"), "Sign-in didn't finish")
+            to_app(&st, &next, &format!("error={e}"), "Sign-in didn't finish")
         } else {
             Redirect::to(&format!("/?error={e}")).into_response()
         }
@@ -310,12 +329,12 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
             if next == "ext" {
                 return Ok(Redirect::to(&format!("{}/auth/ext-done?code={code}", st.cfg.public_url)).into_response());
             }
-            Ok(to_app(&st, &format!("code={code}"), "You're signed in"))
+            Ok(to_app(&st, &next, &format!("code={code}"), "You're signed in"))
         }
         "link" | "link-app" => {
             let back = |r: &str| -> Response {
                 if mode == "link-app" {
-                    to_app(&st, &format!("linked={r}"), "Back to the app")
+                    to_app(&st, &next, &format!("linked={r}"), "Back to the app")
                 } else {
                     Redirect::to(&format!("/settings?linked={r}")).into_response()
                 }
@@ -475,10 +494,11 @@ pub fn spawn_janitor(st: State) {
 /// an app's scheme at the end of a form post (Verify's "Yes"), so the person
 /// was left on a blank tab and a second tap found the sign-in used. This page
 /// tries to open the app and has a button that always does (a tap is a gesture).
-fn to_app(st: &State, query: &str, title: &str) -> Response {
+fn to_app(st: &State, app: &str, query: &str, title: &str) -> Response {
     // the plain scheme: an intent:// link naming the package sends browsers that can't see other apps
     // (Android 11+ package visibility, e.g. Firefox) to the Play Store
-    let target = format!("{}?{query}", st.cfg.app_redirect);
+    let (base, name) = if app == "pass" { ("devhpass://pass/callback", "DevH Password Manager") } else { (st.cfg.app_redirect.as_str(), "SexyWallet") };
+    let target = format!("{base}?{query}");
     let esc = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -486,8 +506,9 @@ fn to_app(st: &State, query: &str, title: &str) -> Response {
 <style>body{{font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}}
 h1{{font-size:20px;margin:0 0 8px}}p{{color:#888;margin:0 0 24px}}a.b{{display:inline-block;background:#0e7490;color:#fff;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:600}}
 small{{display:block;margin-top:16px}}small a{{color:#888}}</style></head>
-<body><main><h1>{t}</h1><p>Open SexyWallet to carry on.</p><a class="b" href="{i}">Open SexyWallet</a></main></body></html>"#,
+<body><main><h1>{t}</h1><p>Open {n} to carry on.</p><a class="b" href="{i}">Open {n}</a></main></body></html>"#,
         i = esc(&target),
+        n = name,
         t = esc(title),
     );
     let mut r = axum::response::Html(html).into_response();
