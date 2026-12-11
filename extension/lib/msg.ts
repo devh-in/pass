@@ -1,6 +1,6 @@
 // Messages between the popup / in-page frames / content scripts and the background.
 import { browser } from "wxt/browser"
-import type { Item } from "./model"
+import type { Item, UriMatch } from "./model"
 import type { Settings } from "./settings"
 
 export const PUBLIC: string = import.meta.env.WXT_PASS_URL || "https://pass.devh.in"
@@ -42,9 +42,12 @@ export type PageInfo = {
 }
 
 /** What the content script fills into a form. */
+/** Which pages a login belongs to: each frame checks its own address before filling. */
+export type FillMatch = { uris: string[]; uriMatch: Record<string, UriMatch>; def: UriMatch }
+
 export type FillData =
-  | { kind: "login"; username: string; password: string; totp: string }
-  | { kind: "totp"; totp: string }
+  | { kind: "login"; username: string; password: string; totp: string; match: FillMatch }
+  | { kind: "totp"; totp: string; match: FillMatch }
   | { kind: "card"; card: Record<string, string> }
   | { kind: "identity"; fields: Record<string, string> }
   | { kind: "text"; value: string }

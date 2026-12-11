@@ -1,14 +1,15 @@
 // Which logins belong to a page, the way the app (and Bitwarden) match URIs.
+import { getDomain } from "tldts"
 import { hostOf, kindOf, type Item, type UriMatch } from "./model"
 
-const TWO_PART_TLDS = new Set(["co.in", "co.uk", "com.au", "co.jp", "com.br", "co.nz", "org.in", "net.in", "gov.in", "ac.in", "org.uk", "com.sg"])
-
-/** The registrable domain ("accounts.google.com" → "google.com"), good enough without a PSL. */
+/**
+ * The registrable domain ("accounts.google.com" → "google.com"), from the Public Suffix List, private
+ * suffixes included: "a.vercel.app", "a.github.io" and "bank.co.za" are each their own site, so a login
+ * saved for one is never offered on a neighbour. IP addresses and single labels are themselves.
+ */
 export function baseDomain(host: string): string {
-  const parts = host.split(".")
-  if (parts.length <= 2 || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return host
-  const last2 = parts.slice(-2).join(".")
-  return TWO_PART_TLDS.has(last2) ? parts.slice(-3).join(".") : last2
+  const h = host.toLowerCase().replace(/\.$/, "")
+  return getDomain(h, { allowPrivateDomains: true }) ?? h
 }
 
 function hostPort(u: string): string {

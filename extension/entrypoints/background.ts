@@ -305,8 +305,11 @@ async function fillOf(i: Item, as: "login" | "totp" | "card" | "identity"): Prom
   if (as === "card") return { kind: "card", card: cardOf(i) }
   if (as === "identity") return { kind: "identity", fields: identityOf(i) }
   const totp = await codeOf(i)
-  if (as === "totp") return { kind: "totp", totp }
-  return { kind: "login", username: i.username ?? "", password: i.password ?? "", totp }
+  // Every frame that gets this checks its own address against the login (content script), so a login
+  // matched for the page never lands in another site's iframe inside it.
+  const match = { uris: i.uris ?? [], uriMatch: i.uriMatch ?? {}, def: engine.settings.defaultMatch }
+  if (as === "totp") return { kind: "totp", totp, match }
+  return { kind: "login", username: i.username ?? "", password: i.password ?? "", totp, match }
 }
 
 async function sendTab(tabId: number, frameId: number | undefined, msg: unknown) {

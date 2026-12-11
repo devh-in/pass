@@ -2,7 +2,9 @@
 // fills, offers to save what was typed, and carries passkey requests between the page and the background.
 // Our UI is extension frames inside a closed shadow root, so the page can't read or restyle it.
 import { browser } from "wxt/browser"
-import { send, type FillData, type MenuKind, type PageInfo } from "@/lib/msg"
+import { send, type FillData, type FillMatch, type MenuKind, type PageInfo } from "@/lib/msg"
+import { itemMatches } from "@/lib/match"
+import type { Item } from "@/lib/model"
 import {
   cardTarget, digitBoxes, identityTarget, isPassword, isTextual, isTotp, kindFor, passwordsIn, scopeOf, usernameFor, visible, type Input,
 } from "@/lib/fields"
@@ -261,7 +263,17 @@ function setValue(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
   if (el instanceof HTMLInputElement) el.blur()
 }
 
+/** Whether this frame's own page is one the login is saved for (not just the tab's top page). */
+function loginBelongsHere(m: FillMatch | undefined): boolean {
+  if (!m) return false
+  // about:blank / srcdoc frames run as their creator's origin: judge them by it.
+  const here = /^https?:/i.test(location.href) ? location.href : self.origin
+  if (!/^https?:/i.test(here)) return false
+  return itemMatches({ id: "", kind: "LOGIN", uris: m.uris, uriMatch: m.uriMatch } as Item, here, m.def)
+}
+
 function fill(d: FillData) {
+  if ((d.kind === "login" || d.kind === "totp") && !loginBelongsHere(d.match)) return
   closeMenu()
   suppressUntil = Date.now() + 2000
   const anchor = field ?? document.activeElement ?? document.body
