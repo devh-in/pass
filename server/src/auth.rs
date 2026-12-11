@@ -98,8 +98,63 @@ impl FromRequestParts<State> for Acct {
             let life = if kind == "app" { day(APP_DAYS) } else { day(WEB_DAYS) };
             let _ = sqlx::query("update sessions set seen = ?, expires = ? where id = ?").bind(now).bind(now + life).bind(id).execute(&st.db).await;
         }
+        if !account_allowed(st, &account).await {
+            return Err(ApiError::Status(StatusCode::FORBIDDEN, "app_disabled", "Your workspace has turned Pass off for you".into()));
+        }
         Ok(Acct { account, session: id.to_string(), bearer })
     }
+}
+
+/// Whether the workspace of `email` (if it is a devh workspace account) allows Pass,
+/// per the Console's app rules. Allowed when the Console isn't configured or can't be reached.
+async fn email_allowed(st: &State, email: &str) -> bool {
+    let secret = std::env::var("DEVH_CONSOLE_SECRET").unwrap_or_default();
+    if secret.is_empty() {
+        return true;
+    }
+    let url = std::env::var("DEVH_CONSOLE_URL").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "http://127.0.0.1:18106".into());
+    let r = st
+        .http
+        .get(format!("{url}/internal/policy_email"))
+        .query(&[("app", "pass"), ("email", email)])
+        .header("x-internal-secret", secret)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await;
+    match r {
+        Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v["enabled"].as_bool()).unwrap_or(true),
+        Ok(r) => {
+            tracing::warn!("console policy: {}", r.status());
+            true
+        }
+        Err(e) => {
+            tracing::warn!("console policy: {e}");
+            true
+        }
+    }
+}
+
+/// `email_allowed` for every address of an account, cached for a minute.
+async fn account_allowed(st: &State, account: &str) -> bool {
+    let now = now_ms();
+    if let Some((ok, at)) = st.allowed.lock().unwrap().get(account).copied() {
+        if now - at < 60_000 {
+            return ok;
+        }
+    }
+    let mut ok = true;
+    for e in emails(st, account).await.unwrap_or_default() {
+        if !email_allowed(st, &e).await {
+            ok = false;
+            break;
+        }
+    }
+    let mut m = st.allowed.lock().unwrap();
+    if m.len() > 10_000 {
+        m.clear();
+    }
+    m.insert(account.to_string(), (ok, now));
+    ok
 }
 
 async fn new_session(st: &State, account: &str, kind: &str, name: &str) -> ApiResult<String> {
@@ -333,6 +388,9 @@ async fn callback_inner(st: &State, h: &HeaderMap, q: &CallbackQ) -> ApiResult<R
     let email = v.email.trim().to_lowercase();
     if !v.email_verified || email.is_empty() {
         return Ok(fail("verify"));
+    }
+    if (mode == "web" || mode == "app") && !email_allowed(&st, &email).await {
+        return Ok(fail("app_disabled"));
     }
 
     match mode.as_str() {

@@ -19,6 +19,7 @@ import { LocalSettings } from "@/vault-tools"
 const IDLE_MS = 15 * 60_000
 
 const ERRORS: Record<string, string> = {
+  app_disabled: "Your workspace has turned Pass off for your account. Ask your admin.",
   cancelled: "Sign-in was cancelled.",
   verify: "devh Verify couldn't confirm that address. Try again.",
   expired: "That sign-in took too long. Try again.",

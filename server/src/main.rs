@@ -46,6 +46,8 @@ pub struct Inner {
     pub http: reqwest::Client,
     /// One writer per account at a time.
     pub locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Console's Pass rule per account: (allowed, checked at ms).
+    pub allowed: std::sync::Mutex<HashMap<String, (bool, i64)>>,
 }
 
 pub type State = Arc<Inner>;
@@ -227,7 +229,7 @@ async fn main() -> anyhow::Result<()> {
         if drive.is_some() { env_or("DEVH_CLIENT_SECRET", "") } else { String::new() },
         http.clone(),
     );
-    let st: State = Arc::new(Inner { r2: storage::R2::from_env()?, cfg, db, drive, devh, http, locks: Default::default() });
+    let st: State = Arc::new(Inner { r2: storage::R2::from_env()?, cfg, db, drive, devh, http, locks: Default::default(), allowed: Default::default() });
 
     auth::spawn_janitor(st.clone());
     let listener = tokio::net::TcpListener::bind(&st.cfg.listen).await?;
