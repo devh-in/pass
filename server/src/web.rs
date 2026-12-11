@@ -9,7 +9,7 @@ use axum::routing::{delete, get, post};
 use axum::Router;
 use rust_embed::RustEmbed;
 
-use crate::{auth, vault, State};
+use crate::{auth, ext, vault, State};
 
 #[derive(RustEmbed)]
 #[folder = "../web/dist"]
@@ -31,6 +31,8 @@ pub fn router(st: State) -> Router {
         .route("/api/sessions/{id}", delete(auth::revoke))
         .route("/api/account", delete(auth::delete_account))
         .route("/api/vault", get(vault::pull).post(vault::push).delete(vault::reset))
+        .route("/api/extension", get(ext::info))
+        .route("/extension/{file}", get(ext::file))
         .route("/api/{*rest}", get(api_404).post(api_404).put(api_404).patch(api_404).delete(api_404))
         .route("/healthz", get(|| async { "ok" }))
         .fallback(|uri: Uri| async move { static_file(uri.path()) })

@@ -9,6 +9,7 @@ import { cardOf, identityOf } from "@/lib/filldata"
 import { randomId, uuid } from "@/lib/b64u"
 import { assert, create, nextCounter, sameId, supportsEs256, type CreateOptions, type GetOptions } from "@/lib/webauthn"
 import type { Settings } from "@/lib/settings"
+import { checkUpdate } from "@/lib/update"
 
 type Sender = Browser.runtime.MessageSender
 type Msg = { t: string; [k: string]: unknown }
@@ -46,6 +47,7 @@ export default defineBackground(() => {
   })
 
   browser.alarms.create("tick", { periodInMinutes: 1 })
+  void checkUpdate()
   browser.alarms.onAlarm.addListener(async (a) => {
     await engine.load()
     if (a.name === "tick") {
@@ -53,6 +55,7 @@ export default defineBackground(() => {
       const n = ((await session.get("ticks")).ticks as number | undefined) ?? 0
       await session.set({ ticks: n + 1 })
       if (engine.signedIn && n % 5 === 0) void engine.sync().catch(() => {})
+      void checkUpdate()
     } else if (a.name === "clip") {
       await clip("")
     }

@@ -9,12 +9,14 @@ import { strength } from "@/lib/gen"
 import { SiteView, VaultView } from "./vault"
 import { GeneratorView } from "./generator"
 import { SettingsView } from "./settings"
+import { needsNotice, type Update } from "@/lib/update"
 
 export default function App() {
   const [status, reload] = useStatus()
   useAppearance(status)
   return (
     <div className="flex h-[580px] w-[380px] flex-col overflow-hidden bg-background text-foreground">
+      {needsNotice && <UpdateBanner />}
       {!status ? (
         <Center>
           <Spinner />
@@ -32,6 +34,37 @@ export default function App() {
       ) : (
         <Main syncing={status.syncing} error={status.error} />
       )}
+    </div>
+  )
+}
+
+/** A newer release is out (found by the background's twice-daily check): link to pass.devh.in/extension. */
+function UpdateBanner() {
+  const [u, setU] = React.useState<Update | null>(null)
+  React.useEffect(() => {
+    void browser.storage.local.get(["update", "updateDismissed"]).then((r) => {
+      const up = r.update as Update | null | undefined
+      if (up && up.version !== r.updateDismissed) setU(up)
+    })
+  }, [])
+  if (!u) return null
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b bg-primary/10 px-3 py-2 text-xs">
+      <span className="flex-1">devh Pass {u.version} is out.</span>
+      <button
+        type="button"
+        className="text-muted-foreground hover:text-foreground"
+        onClick={() => void browser.storage.local.set({ updateDismissed: u.version }).then(() => setU(null))}
+      >
+        Later
+      </button>
+      <button
+        type="button"
+        className="font-medium text-primary hover:underline"
+        onClick={() => void browser.tabs.create({ url: `${PUBLIC}/extension` }).then(() => window.close())}
+      >
+        Get it
+      </button>
     </div>
   )
 }

@@ -6,6 +6,7 @@
 //! never reach this server.
 
 mod auth;
+mod ext;
 mod format;
 mod storage;
 mod vault;

@@ -1,5 +1,10 @@
 import { defineConfig } from "wxt"
 import tailwindcss from "@tailwindcss/vite"
+import pkg from "./package.json"
+
+// PASS_XPI=1 builds the self-distributed Firefox add-on (signed by AMO as unlisted, served from pass.devh.in):
+// version <package version>.1 so it never collides with the AMO listing, and its own update manifest.
+const xpi = process.env.PASS_XPI === "1"
 
 // devh Pass for Chrome and Firefox (MV3). Everything shows in the toolbar popup or inside the page
 // (extension iframes): no windows, so it behaves on tiling window managers.
@@ -39,8 +44,11 @@ export default defineConfig({
     action: { default_title: "devh Pass" },
     ...(browser === "firefox"
       ? {
+          ...(xpi ? { version: `${pkg.version}.1` } : {}),
           browser_specific_settings: {
-            gecko: { id: "pass@devh.in", strict_min_version: "128.0", data_collection_permissions: { required: ["authenticationInfo", "personallyIdentifyingInfo"] } },
+            gecko: {
+              ...(xpi ? { update_url: "https://pass.devh.in/extension/updates.json" } : {}),
+              id: "pass@devh.in", strict_min_version: "128.0", data_collection_permissions: { required: ["authenticationInfo", "personallyIdentifyingInfo"] } },
           },
         }
       : {

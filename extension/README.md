@@ -29,13 +29,19 @@ WXT_PASS_URL=http://127.0.0.1:18903 bun run build   # against a local server
 
 ## Releases
 
-Bump `version` in `package.json` and push: the mirror's `extension-release` workflow builds it and publishes
-release `extension-v<version>` on devh-in/pass with the Chrome zip, a signed `.crx`, the Firefox zip and the
-sources zip, then submits the Firefox build to addons.mozilla.org when `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` are set.
+Bump `version` in `package.json` and push. The mirror's `extension-release` workflow then publishes release
+`extension-v<version>` on devh-in/pass, with notes made from the commits since the last release:
 
-Chrome is not on the Web Store: unzip the Chrome zip and use **Load unpacked** in `chrome://extensions`
-(Developer mode). The manifest `key` keeps the ID at `cjdlbdjdnbkamgdcikiedkgiincmefnj`, so updating in place
-keeps the vault. The `.crx` is signed with the matching key (repository secret `CRX_KEY`).
+- Chrome zip, and a `.crx` signed with the key in repository secret `CRX_KEY`. The manifest `key` keeps the ID at
+  `cjdlbdjdnbkamgdcikiedkgiincmefnj`, so Load unpacked over the same folder keeps the vault.
+- `devh-pass-extension-<version>.1-firefox.xpi`: the same Firefox build as version `<version>.1` with an
+  `update_url` (`PASS_XPI=1`), signed by AMO as unlisted. pass.devh.in serves it and its `updates.json`, so it
+  installs and updates itself without waiting for review.
+- Firefox zip and sources zip, which are also submitted to the addons.mozilla.org listing.
+
+`AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (repository secrets) are needed for the `.xpi` and the AMO submission.
+pass.devh.in/extension offers the right download per browser, and Chrome builds show an update notice in the
+popup when a newer release is out. CI warns when extension code changes without a version bump.
 
 ## Building the Firefox add-on (for reviewers)
 

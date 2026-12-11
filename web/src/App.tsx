@@ -80,6 +80,9 @@ function SignIn({ onLocal }: { onLocal: () => void }) {
         <button type="button" className="w-full text-center text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={onLocal}>
           Use without an account (this browser only)
         </button>
+        <a href="/extension" className="block text-center text-sm text-muted-foreground hover:text-foreground hover:underline">
+          Get the browser extension
+        </a>
       </div>
     </Centered>
   )

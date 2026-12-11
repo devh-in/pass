@@ -336,7 +336,7 @@ function Detail({ item, onBack, verify, onEdit }: { item: Item; onBack: () => vo
                   </div>
                 </div>
               ))}
-              <p className="pb-3 text-xs text-muted-foreground">Passkeys sign in from SexyWallet on your phone and from the devh Pass browser extension.</p>
+              <p className="pb-3 text-xs text-muted-foreground">Passkeys sign in from SexyWallet on your phone and from the <a href="/extension" className="underline hover:text-foreground">devh Pass browser extension</a>.</p>
             </Section>
           )}
 

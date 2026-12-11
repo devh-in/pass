@@ -1,7 +1,10 @@
 # Runs in the public mirror devh-in/pass (this folder is pass/.github in the monorepo, where GitHub ignores it).
-# When extension/package.json gets a new version: build, release as extension-v<version> with the Chrome zip,
-# a signed .crx (fixed ID cjdlbdjdnbkamgdcikiedkgiincmefnj), the Firefox zip and the sources zip,
-# then submit to addons.mozilla.org if the AMO secrets are set.
+# When extension/package.json gets a new version:
+#   build; sign a self-distributed Firefox add-on (AMO unlisted, version <v>.1, updates from pass.devh.in);
+#   release extension-v<v> with notes from the commits since the last release: Chrome zip, signed .crx
+#   (fixed ID cjdlbdjdnbkamgdcikiedkgiincmefnj), signed .xpi, Firefox zip and sources zip;
+#   then submit the Firefox zip to the addons.mozilla.org listing.
+# pass.devh.in/extension and the extension's update notice read these releases.
 name: extension-release
 on:
   push:
@@ -14,6 +17,7 @@ concurrency: extension-release
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: extension
@@ -24,6 +28,8 @@ jobs:
       FIREFOX_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: New version?
         id: v
         run: |
@@ -48,19 +54,39 @@ jobs:
           printf '%s\n' "$CRX_KEY" > "$RUNNER_TEMP/key.pem"
           npx -y crx3@1 -p "$RUNNER_TEMP/key.pem" -o ".output/devh-pass-extension-${{ steps.v.outputs.version }}-chrome.crx" .output/chrome-mv3
           rm "$RUNNER_TEMP/key.pem"
+      - if: steps.v.outputs.new == 'true' && env.FIREFOX_JWT_ISSUER != ''
+        name: Sign the self-distributed .xpi (AMO unlisted)
+        continue-on-error: true
+        run: |
+          XV="${{ steps.v.outputs.version }}.1"
+          # rebuilds .output/firefox-mv3 in place; the AMO zip is already made
+          PASS_XPI=1 bunx wxt build -b firefox
+          DIR=.output/firefox-mv3
+          test "$(jq -r .version "$DIR/manifest.json")" = "$XV"
+          bunx web-ext sign --channel unlisted --source-dir "$DIR" --artifacts-dir "$RUNNER_TEMP/signed" \
+            --api-key "$FIREFOX_JWT_ISSUER" --api-secret "$FIREFOX_JWT_SECRET" --approval-timeout 1800000 \
+            --upload-source-code ".output/devh-pass-extension-${{ steps.v.outputs.version }}-sources.zip"
+          mv "$RUNNER_TEMP"/signed/*.xpi ".output/devh-pass-extension-$XV-firefox.xpi"
       - if: steps.v.outputs.new == 'true'
         name: GitHub release
         run: |
           V=${{ steps.v.outputs.version }}
-          cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          devh Pass browser extension $V.
-
-          **Chrome, Edge, Brave:** download \`devh-pass-extension-$V-chrome.zip\`, unzip it, open \`chrome://extensions\`, turn on Developer mode and choose **Load unpacked** on the unzipped folder. To update, unzip the new version over the same folder and press reload; your vault stays, as the extension ID is always \`cjdlbdjdnbkamgdcikiedkgiincmefnj\`.
-          The signed \`.crx\` is for managed installs (ExtensionInstallForcelist) and Linux.
-
-          **Firefox:** install from addons.mozilla.org. \`-firefox.zip\` is the same build; \`-sources.zip\` with \`build.sh\` reproduces it.
-          NOTES
-          gh release create "extension-v$V" --target "$GITHUB_SHA" --title "devh Pass extension $V" --notes-file "$RUNNER_TEMP/notes.md" .output/*.zip .output/*.crx
+          PREV=$(git tag -l 'extension-v*' --sort=-v:refname | grep -vx "extension-v$V" | head -1)
+          {
+            echo "## What's new"
+            echo
+            git log --no-merges --format='- %s' -n 40 ${PREV:+$PREV..}HEAD -- . | grep -v -- "- Pass extension $V\$" || echo "- Maintenance"
+            echo
+            echo "## Install"
+            echo
+            echo "Go to **https://pass.devh.in/extension**, or:"
+            echo
+            echo "- **Firefox:** the \`.xpi\` installs and updates itself; the add-on is also on addons.mozilla.org. \`-firefox.zip\` is the AMO build and \`-sources.zip\` with \`build.sh\` reproduces it."
+            echo "- **Chrome, Brave, Vivaldi:** unzip \`-chrome.zip\`, open \`chrome://extensions\`, turn on Developer mode and **Load unpacked**. To update, unzip over the same folder and press reload; the ID stays \`cjdlbdjdnbkamgdcikiedkgiincmefnj\`, so the vault stays. The \`.crx\` is for managed installs."
+            [ -n "$PREV" ] && { echo; echo "**Full changes:** https://github.com/${{ github.repository }}/compare/$PREV...extension-v$V"; }
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          gh release create "extension-v$V" --target "$GITHUB_SHA" --title "devh Pass extension $V" --notes-file "$RUNNER_TEMP/notes.md" .output/*.zip .output/*.crx $(ls .output/*.xpi 2>/dev/null)
       - if: steps.v.outputs.new == 'true' && env.FIREFOX_JWT_ISSUER != ''
         name: Submit to addons.mozilla.org
         run: |
