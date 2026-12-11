@@ -1,0 +1,68 @@
+# Runs in the public mirror devh-in/pass (this folder is pass/.github in the monorepo, where GitHub ignores it).
+# When extension/package.json gets a new version: build, release as extension-v<version> with the Chrome zip,
+# a signed .crx (fixed ID cjdlbdjdnbkamgdcikiedkgiincmefnj), the Firefox zip and the sources zip,
+# then submit to addons.mozilla.org if the AMO secrets are set.
+name: extension-release
+on:
+  push:
+    branches: [main]
+    paths: ["extension/package.json", ".github/workflows/extension-release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: extension-release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FIREFOX_EXTENSION_ID: pass@devh.in
+      FIREFOX_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      FIREFOX_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: New version?
+        id: v
+        run: |
+          V=$(jq -r .version package.json)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "extension-v$V" >/dev/null 2>&1; then echo "new=false" >> "$GITHUB_OUTPUT"; echo "extension-v$V is already released"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.v.outputs.new == 'true'
+        uses: oven-sh/setup-bun@v2
+      - if: steps.v.outputs.new == 'true'
+        name: Build
+        run: |
+          unset WXT_PASS_URL
+          bun install --frozen-lockfile
+          bunx tsc --noEmit
+          bun run zip
+          bun run zip:firefox
+      - if: steps.v.outputs.new == 'true'
+        name: Sign the .crx
+        env:
+          CRX_KEY: ${{ secrets.CRX_KEY }}
+        run: |
+          printf '%s\n' "$CRX_KEY" > "$RUNNER_TEMP/key.pem"
+          npx -y crx3@1 -p "$RUNNER_TEMP/key.pem" -o ".output/devh-pass-extension-${{ steps.v.outputs.version }}-chrome.crx" .output/chrome-mv3
+          rm "$RUNNER_TEMP/key.pem"
+      - if: steps.v.outputs.new == 'true'
+        name: GitHub release
+        run: |
+          V=${{ steps.v.outputs.version }}
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          devh Pass browser extension $V.
+
+          **Chrome, Edge, Brave:** download \`devh-pass-extension-$V-chrome.zip\`, unzip it, open \`chrome://extensions\`, turn on Developer mode and choose **Load unpacked** on the unzipped folder. To update, unzip the new version over the same folder and press reload; your vault stays, as the extension ID is always \`cjdlbdjdnbkamgdcikiedkgiincmefnj\`.
+          The signed \`.crx\` is for managed installs (ExtensionInstallForcelist) and Linux.
+
+          **Firefox:** install from addons.mozilla.org. \`-firefox.zip\` is the same build; \`-sources.zip\` with \`build.sh\` reproduces it.
+          NOTES
+          gh release create "extension-v$V" --target "$GITHUB_SHA" --title "devh Pass extension $V" --notes-file "$RUNNER_TEMP/notes.md" .output/*.zip .output/*.crx
+      - if: steps.v.outputs.new == 'true' && env.FIREFOX_JWT_ISSUER != ''
+        name: Submit to addons.mozilla.org
+        run: |
+          V=${{ steps.v.outputs.version }}
+          bunx wxt submit --firefox-zip ".output/devh-pass-extension-$V-firefox.zip" --firefox-sources-zip ".output/devh-pass-extension-$V-sources.zip"

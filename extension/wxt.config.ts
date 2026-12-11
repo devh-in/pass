@@ -43,6 +43,9 @@ export default defineConfig({
             gecko: { id: "pass@devh.in", strict_min_version: "128.0", data_collection_permissions: { required: ["authenticationInfo", "personallyIdentifyingInfo"] } },
           },
         }
-      : {}),
+      : {
+          // Fixed Chrome extension ID cjdlbdjdnbkamgdcikiedkgiincmefnj, whether loaded unpacked or from the signed .crx
+          key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwF4bmMGpNT3SZy9FxCO1LVdUZeLbKhaV2UeobSMZjhPrKvSi/germ5KFy+Bn7xIGgSSAN0jf3u5CQQ7Jz+GUFXiKg8PTbOBHuPXEyiDGZb5dZ5ZbGPPmn/j1sxXBv4/l95F596KZxcVR53wMBETaU9ULaLFQvSIsbxQNwNjqNnJJDDB2wm+54QTWigk3uy2qW8rT2JGg3MBCrJvZrBdMqZsyB7s8Gfbe0jYnBKRkV6PiVaBaovjFLahFitPm8bOvDQAZu8CedknKevBrLoSM6qRv6RIcICSHJjwmqmNbF4YIHOp5SjGG+XFDcxRjAiM8V+Q/hg2HgOQ3xozAT83nYwIDAQAB",
+        }),
   }),
 })

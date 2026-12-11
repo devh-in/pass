@@ -27,6 +27,16 @@ bun run zip && bun run zip:firefox
 WXT_PASS_URL=http://127.0.0.1:18903 bun run build   # against a local server
 ```
 
+## Releases
+
+Bump `version` in `package.json` and push: the mirror's `extension-release` workflow builds it and publishes
+release `extension-v<version>` on devh-in/pass with the Chrome zip, a signed `.crx`, the Firefox zip and the
+sources zip, then submits the Firefox build to addons.mozilla.org when `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` are set.
+
+Chrome is not on the Web Store: unzip the Chrome zip and use **Load unpacked** in `chrome://extensions`
+(Developer mode). The manifest `key` keeps the ID at `cjdlbdjdnbkamgdcikiedkgiincmefnj`, so updating in place
+keeps the vault. The `.crx` is signed with the matching key (repository secret `CRX_KEY`).
+
 ## Building the Firefox add-on (for reviewers)
 
 Every file here is source written by hand; the add-on is built from it with WXT (Vite, React, Tailwind CSS).
