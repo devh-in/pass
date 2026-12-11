@@ -324,6 +324,7 @@ export default function App() {
       moved: [true, "The two accounts are now one"],
       both_vaults: [false, "That address has its own vault. Reset one of them first (Account → Reset vault), then add it again."],
       too_many: [false, "An account can have up to 10 addresses"],
+      expired: [false, "That sign-in expired or was started elsewhere. Try adding the address again."],
     }
     if (linked && msg[linked]) {
       const [ok, text] = msg[linked]

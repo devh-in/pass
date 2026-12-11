@@ -22,6 +22,10 @@ use sha2::{Digest, Sha256};
 use crate::{now_ms, ApiError, ApiResult, State};
 
 pub const COOKIE: &str = "pass_sid";
+/// Ties a Verify round trip to the browser that started it: /auth/callback only acts on a `state`
+/// this browser holds. Without it, someone could start a flow (say, linking an address to their
+/// account) and get another person to finish it at Verify.
+const FLOW_COOKIE: &str = "pass_flow";
 const WEB_DAYS: i64 = 30;
 const APP_DAYS: i64 = 365;
 const FLOW_MS: i64 = 15 * 60_000;
@@ -47,6 +51,16 @@ pub struct Acct {
     pub account: String,
     pub session: String,
     pub bearer: bool,
+}
+
+fn cookie<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let prefix = format!("{name}=");
+    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|c| c.split(';')).find_map(|kv| kv.trim().strip_prefix(prefix.as_str()))
+}
+
+fn flow_cookie(st: &State, state: &str, max_age: i64) -> HeaderValue {
+    let secure = if st.cfg.public_url.starts_with("https://") { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!("{FLOW_COOKIE}={state}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")).unwrap()
 }
 
 fn token_from(parts: &Parts) -> Option<(String, bool)> {
@@ -149,7 +163,10 @@ async fn start_flow(st: &State, mode: &str, account: &str, next: &str, nonce: &s
         .append_pair("client_id", &st.cfg.verify_client_id)
         .append_pair("redirect_uri", &format!("{}/auth/callback", st.cfg.public_url))
         .append_pair("state", &state);
-    Ok(Redirect::to(u.as_str()).into_response())
+    let mut resp = Redirect::to(u.as_str()).into_response();
+    resp.headers_mut().append(header::SET_COOKIE, flow_cookie(st, &state, FLOW_MS / 1000));
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
 }
 
 #[derive(Deserialize)]
@@ -265,7 +282,18 @@ struct Verified {
 }
 
 /// GET /auth/callback?code&state (from Verify)
-pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResult<Response> {
+pub async fn callback(St(st): St<State>, h: HeaderMap, Query(q): Query<CallbackQ>) -> ApiResult<Response> {
+    let mut resp = callback_inner(&st, &h, &q).await?;
+    resp.headers_mut().append(header::SET_COOKIE, flow_cookie(&st, "", 0));
+    Ok(resp)
+}
+
+async fn callback_inner(st: &State, h: &HeaderMap, q: &CallbackQ) -> ApiResult<Response> {
+    let st = st.clone();
+    // Only the browser that started this sign-in may finish it.
+    if q.state.is_empty() || cookie(h, FLOW_COOKIE) != Some(q.state.as_str()) {
+        return Ok(Redirect::to("/?error=expired").into_response());
+    }
     let flow: Option<(String, String, String, String, String, i64)> =
         sqlx::query_as("select mode, account, next, nonce, device, created from flows where state = ? and mode != 'ticket'").bind(&q.state).fetch_optional(&st.db).await?;
     sqlx::query("delete from flows where state = ?").bind(&q.state).execute(&st.db).await?;
@@ -332,6 +360,14 @@ pub async fn callback(St(st): St<State>, Query(q): Query<CallbackQ>) -> ApiResul
             Ok(to_app(&st, &next, &format!("code={code}"), "You're signed in"))
         }
         "link" | "link-app" => {
+            if mode == "link" {
+                let mut parts = axum::http::Request::builder().uri("/auth/callback").body(()).unwrap().into_parts().0;
+                parts.headers = h.clone();
+                match Acct::from_request_parts(&mut parts, &st).await {
+                    Ok(a) if a.account == account => {}
+                    _ => return Ok(Redirect::to("/settings?linked=expired").into_response()),
+                }
+            }
             let back = |r: &str| -> Response {
                 if mode == "link-app" {
                     to_app(&st, &next, &format!("linked={r}"), "Back to the app")
