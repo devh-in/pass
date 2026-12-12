@@ -333,10 +333,12 @@ function Detail({ item, data, onBack, onChange, url }: { item: Item; data: Vault
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{item.title || "Untitled"}</span>
         {!item.deletedAt && (
           <>
-            <Button variant="ghost" size="icon" title={item.favorite ? "Unfavourite" : "Favourite"} onClick={() => save({ favorite: !item.favorite })}>
-              <StarI size={16} className={cn(item.favorite && "fill-amber-400 text-amber-500")} />
-            </Button>
-            {!item.wallet && ok && (
+            {!item.sharedRole && (
+              <Button variant="ghost" size="icon" title={item.favorite ? "Unfavourite" : "Favourite"} onClick={() => save({ favorite: !item.favorite })}>
+                <StarI size={16} className={cn(item.favorite && "fill-amber-400 text-amber-500")} />
+              </Button>
+            )}
+            {!item.wallet && ok && item.sharedRole !== "viewer" && (
               <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                 Edit
               </Button>
@@ -407,6 +409,12 @@ function Detail({ item, data, onBack, onChange, url }: { item: Item; data: Vault
                   Delete forever
                 </Button>
               </>
+            ) : item.sharedRole === "viewer" ? (
+              <p className="flex-1 text-center text-xs text-muted-foreground">Shared with you to view ({item.folder})</p>
+            ) : item.sharedRole ? (
+              <Button variant="danger" className="flex-1" onClick={() => confirm(`Delete for everyone in "${item.folder}"?`) && void send({ t: "trash", id: item.id }).then(() => (onChange(), onBack()))}>
+                <TrashI size={15} /> Delete from {item.folder}
+              </Button>
             ) : (
               <Button variant="danger" className="flex-1" onClick={() => void send({ t: "trash", id: item.id }).then(() => (onChange(), onBack()))}>
                 <TrashI size={15} /> Move to trash

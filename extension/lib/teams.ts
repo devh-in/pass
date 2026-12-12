@@ -217,12 +217,53 @@ export async function rekey(c: Collection) {
  * Every item of every shared collection, for autofill: ids "s~<collection>~<item>", folder = the collection's name.
  * Read-only copies (changes go through the web app's Shared page).
  */
+// What sharedItems last saw, for saving edits back to the right collection.
+const sharedCols = new Map<string, Collection>()
+const sharedOrig = new Map<string, Item>()
+
 export async function sharedItems(): Promise<Item[]> {
   const out: Item[] = []
   const { list } = await listCollections()
+  sharedCols.clear()
+  sharedOrig.clear()
   for (const c of list) {
     if (!c.key) continue
-    for (const s of await items(c)) out.push({ ...s.item, id: `s~${c.id}~${s.id}`, folder: c.name, favorite: false })
+    sharedCols.set(c.id, c)
+    for (const s of await items(c)) {
+      const id = `s~${c.id}~${s.id}`
+      sharedOrig.set(id, s.item)
+      out.push({ ...s.item, id, folder: c.name, favorite: false, sharedRole: c.role })
+    }
   }
   return out
+}
+
+function sharedTarget(sharedId: string) {
+  const [, cid, id] = sharedId.split("~")
+  const c = sharedCols.get(cid)
+  if (!c || !id) throw new Error("This shared collection is gone")
+  if (c.role === "viewer") throw new Error("You can only view this shared collection")
+  return { c, id }
+}
+
+/** Saves an edit of a shared item (id `s~<collection>~<item>`) back to its collection. */
+export async function saveShared(item: Item): Promise<Item> {
+  const { c, id } = sharedTarget(item.id)
+  const orig = sharedOrig.get(item.id)
+  const { sharedRole: _r, ...rest } = item
+  const next: Item = { ...rest, id, folder: orig?.folder, favorite: orig?.favorite, updated: Date.now() }
+  if (orig?.password && orig.password !== next.password) {
+    next.history = [{ password: orig.password, changed: Date.now() }, ...(orig.history ?? [])].slice(0, 20)
+    next.passwordChanged = Date.now()
+  }
+  await saveItem(c, next)
+  sharedOrig.set(item.id, next)
+  return { ...next, id: item.id, folder: c.name, favorite: false, sharedRole: c.role }
+}
+
+/** Deletes a shared item for everyone in the collection. */
+export async function deleteShared(sharedId: string) {
+  const { c, id } = sharedTarget(sharedId)
+  await deleteItem(c, id)
+  sharedOrig.delete(sharedId)
 }

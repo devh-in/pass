@@ -12,7 +12,7 @@ import type { Status } from "./msg"
 import { DEFAULT_SETTINGS, type Settings } from "./settings"
 import { randomId } from "./b64u"
 import { argon2id } from "hash-wasm"
-import { bindEngine, sharedItems } from "./teams"
+import { bindEngine, deleteShared, saveShared, sharedItems } from "./teams"
 
 type Rec = { rev: number; updated: number; deleted: boolean; blob: string }
 type Pending = { base: number; updated: number; deleted: boolean; blob: string }
@@ -438,6 +438,13 @@ class Engine {
 
   async save(item: Item, opts: { keepUpdated?: boolean } = {}): Promise<Item> {
     if (!this.key) throw new Error("Locked")
+    if (item.id.startsWith("s~")) {
+      bindEngine(this)
+      const next = await saveShared(item)
+      this.shared.set(next.id, next)
+      this.changed()
+      return next
+    }
     const now = Date.now()
     const old = this.items.get(item.id)
     const next: Item = { ...item, updated: opts.keepUpdated ? (item.updated ?? now) : now, created: item.created ?? old?.created ?? now }
@@ -459,6 +466,13 @@ class Engine {
   }
 
   async trash(id: string) {
+    if (id.startsWith("s~")) {
+      bindEngine(this)
+      await deleteShared(id)
+      this.shared.delete(id)
+      this.changed()
+      return
+    }
     const i = this.items.get(id)
     if (i) await this.save({ ...i, deletedAt: Date.now() })
   }

@@ -102,7 +102,7 @@ export default defineBackground(() => {
       return sendTab(tab.id, info.frameId, { t: "fillFocused", data: { kind: "text", value: pw } satisfies FillData, password: true })
     }
     const [what, itemId] = id.split(":")
-    const item = engine.items.get(itemId)
+    const item = engine.find(itemId)
     if (!item) return
     if (item.reprompt && !(await engine.recentlyVerified())) return openPopup()
     if (what === "fill") await fillTab(tab.id, info.frameId, item)
@@ -154,7 +154,7 @@ async function handle(m: Msg, s: Sender): Promise<unknown> {
       return engine.touch()
     case "items":
       await engine.touch()
-      return { items: [...engine.items.values()], meta: engine.meta, used: engine.used, failed: engine.failed }
+      return { items: [...engine.allItems()], meta: engine.meta, used: engine.used, failed: engine.failed }
     case "save":
       return engine.save(m.item as Item)
     case "trash":
@@ -195,7 +195,7 @@ async function handle(m: Msg, s: Sender): Promise<unknown> {
     case "menuPasskey":
       return menuPasskey(String(m.token), String(m.credentialId))
     case "barInfo":
-      return slotGet<BarSlot>(String(m.token)).then((b) => (b ? { type: b.type, host: b.host, username: b.username, locked: !engine.key, title: b.id ? engine.items.get(b.id)?.title : "" } : null))
+      return slotGet<BarSlot>(String(m.token)).then((b) => (b ? { type: b.type, host: b.host, username: b.username, locked: !engine.key, title: b.id ? engine.find(b.id)?.title : "" } : null))
     case "barAct":
       return barAct(String(m.token), String(m.act))
     case "pkInfo":
@@ -426,7 +426,7 @@ async function menuData(token: string) {
   await engine.touch()
   const base = { kind: s.kind, host: hostOf(s.url), locked: !engine.key, signedIn: engine.hasVault, hasPin: await engine.hasPin(), favicons: engine.settings.favicons }
   if (!engine.key) return { ...base, items: [], passkeys: [] }
-  const all = [...engine.items.values()].filter((i) => !i.deletedAt)
+  const all = [...engine.allItems()].filter((i) => !i.deletedAt)
   const logins = loginsFor(all, s.url, engine.settings.defaultMatch)
   let items: Item[] = logins
   if (s.kind === "totp") items = logins.filter((i) => i.totp)
@@ -509,7 +509,7 @@ async function barAct(token: string, act: string) {
   if (act !== "save") return
   if (!engine.key) throw new Error("Locked")
   if (b.type === "update" && b.id) {
-    const i = engine.items.get(b.id)
+    const i = engine.find(b.id)
     if (i) await engine.save({ ...i, password: b.password })
     return
   }

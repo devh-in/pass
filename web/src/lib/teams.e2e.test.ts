@@ -54,6 +54,9 @@ test.skipIf(!BASE)("share, edit, view-only, remove + rekey", async () => {
   expect((await C.items(cc))[0].item.password).toBe("changed")
   await expect(C.saveItem(cc, { id: "", title: "nope" })).rejects.toMatchObject({ code: "read_only" })
   await expect(C.addMember(cc, "a@t.test", "viewer")).rejects.toMatchObject({ code: "not_manager" })
+  const cview = await C.sharedItems()
+  expect(cview[0].sharedRole).toBe("viewer")
+  await expect(C.saveShared({ ...cview[0], password: "x" })).rejects.toThrow("only view")
 
   // A removes C → re-key; B still reads, C's old wrap no longer matches
   const A2 = await as("a")
@@ -69,6 +72,18 @@ test.skipIf(!BASE)("share, edit, view-only, remove + rekey", async () => {
   const fill = loginsFor(await B2.sharedItems(), "https://signin.aws.amazon.com/login")
   expect(fill.map((i) => [i.password, i.folder])).toEqual([["changed", "Ops logins"]])
   expect(fill[0].id.startsWith(`s~${id}~`)).toBe(true)
+  // editing from the extension (an editor): saved back to the collection, folder kept, history kept
+  const saved = await B2.saveShared({ ...fill[0], password: "fromext" })
+  expect([saved.id, saved.folder, saved.sharedRole]).toEqual([fill[0].id, "Ops logins", "editor"])
+  const A3 = await as("a")
+  c = (await A3.listCollections()).list.find((x) => x.id === id)!
+  const back = (await A3.items(c))[0].item
+  expect([back.password, back.folder, back.history?.[0]?.password, (back as { sharedRole?: string }).sharedRole]).toEqual(["fromext", undefined, "changed", undefined])
+  await A3.saveItem(c, { id: "", title: "temp", password: "t" })
+  const B3 = await as("b")
+  const temp = (await B3.sharedItems()).find((i) => i.title === "temp")!
+  await B3.deleteShared(temp.id)
+  expect((await B3.sharedItems()).map((i) => i.title)).toEqual(["AWS root"])
   const C2 = await as("c")
   expect((await C2.listCollections()).list.find((x) => x.id === id)).toBeUndefined()
   // the server holds no plaintext

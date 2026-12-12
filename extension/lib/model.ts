@@ -40,6 +40,8 @@ export type Item = {
   uriMatch?: Record<string, UriMatch>
   history?: History[]
   passwordChanged?: number
+  /** Set on items of a shared collection (Pass for teams): the account's role there. Never stored. */
+  sharedRole?: string
 }
 
 export type Meta = { folders?: string[]; walletOrder?: string[] }
