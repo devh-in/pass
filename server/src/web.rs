@@ -9,7 +9,7 @@ use axum::routing::{delete, get, post};
 use axum::Router;
 use rust_embed::RustEmbed;
 
-use crate::{auth, ext, vault, State};
+use crate::{auth, ext, teams, vault, State};
 
 #[derive(RustEmbed)]
 #[folder = "../web/dist"]
@@ -31,6 +31,14 @@ pub fn router(st: State) -> Router {
         .route("/api/sessions/{id}", delete(auth::revoke))
         .route("/api/account", delete(auth::delete_account))
         .route("/api/vault", get(vault::pull).post(vault::push).delete(vault::reset))
+        .route("/api/keys", get(teams::my_keys).put(teams::put_keys))
+        .route("/api/keys/lookup", get(teams::lookup))
+        .route("/api/collections", get(teams::list).post(teams::create))
+        .route("/api/collections/{id}", axum::routing::put(teams::rename).delete(teams::remove))
+        .route("/api/collections/{id}/members", get(teams::members).post(teams::add_member))
+        .route("/api/collections/{id}/members/{account}", axum::routing::put(teams::set_role).delete(teams::remove_member))
+        .route("/api/collections/{id}/rekey", post(teams::rekey))
+        .route("/api/collections/{id}/items", get(teams::items).post(teams::push))
         .route("/api/extension", get(ext::info))
         .route("/extension/{file}", get(ext::file))
         .route("/api/{*rest}", get(api_404).post(api_404).put(api_404).patch(api_404).delete(api_404))

@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   AllI, BackI, BankI, CardI, CopyI, EyeI, EyeOffI, IdI, KeyI, LinkI, Lock, NoteI, PasskeyI, RefreshI, SearchI,
-  SettingsI, SshI, StarI, TrashI, TwoFaI, UserI, WalletI,
+  SettingsI, SshI, StarI, TeamI, TrashI, TwoFaI, UserI, WalletI,
 } from "@/components/icons"
 import { Brand } from "@/App"
 import { BankSnapshot } from "@/snapshots"
@@ -382,6 +382,7 @@ export function VaultView({
   onLock,
   onSettings,
   onReload,
+  onShared,
 }: {
   me: Me | null
   status: Status
@@ -389,6 +390,7 @@ export function VaultView({
   onLock: () => void
   onSettings: () => void
   onReload: () => Promise<void>
+  onShared?: () => void
 }) {
   const [tab, setTab] = React.useState<Tab>("all")
   const [q, setQ] = React.useState("")
@@ -427,6 +429,11 @@ export function VaultView({
           <Button size="sm" onClick={() => setEditing(blank())}>
             New
           </Button>
+          {onShared && (
+            <Button variant="ghost" size="sm" title="Shared with my team" onClick={onShared}>
+              <TeamI size={16} /> <span className="hidden sm:inline">Shared</span>
+            </Button>
+          )}
           {me && (
             <Button variant="ghost" size="icon-sm" title="Sync now" onClick={() => void onReload()}>
               <RefreshI size={17} className={cn(status.syncing && "animate-spin")} />

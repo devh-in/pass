@@ -469,6 +469,8 @@ async fn add_email(st: &State, account: &str, email: &str, via: &str) -> ApiResu
             tx.commit().await?;
             // the dropped account's (empty) vault object, if any
             st.r2.delete(&crate::storage::r2_key(&drop)).await;
+            // It had no vault, so no sharing keys that open anything.
+            crate::teams::forget_account(st, &drop).await?;
             Ok("moved".into())
         }
         None => {
@@ -567,6 +569,7 @@ pub async fn delete_account(St(st): St<State>, a: Acct) -> ApiResult<Response> {
     sqlx::query("delete from sessions where account = ?").bind(&a.account).execute(&mut *tx).await?;
     sqlx::query("delete from accounts where id = ?").bind(&a.account).execute(&mut *tx).await?;
     tx.commit().await?;
+    crate::teams::forget_account(&st, &a.account).await?;
     let mut resp = StatusCode::NO_CONTENT.into_response();
     resp.headers_mut().insert(header::SET_COOKIE, session_cookie(&st, "", 0));
     Ok(resp)

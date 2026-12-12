@@ -14,6 +14,7 @@ import { Lock } from "@/components/icons"
 import { VaultView } from "@/vault-view"
 import { SettingsView } from "@/settings-view"
 import { LocalSettings } from "@/vault-tools"
+import { SharedView } from "@/shared-view"
 
 /** The vault locks itself after this long without a click or key. */
 const IDLE_MS = 15 * 60_000
@@ -292,7 +293,8 @@ export default function App() {
   const [me, setMe] = React.useState<Me | null>(null)
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading")
   const [local, setLocal] = React.useState(false)
-  const [page, setPage] = React.useState<"vault" | "settings">(location.pathname.startsWith("/settings") ? "settings" : "vault")
+  const pageOf = () => (location.pathname.startsWith("/settings") ? "settings" : location.pathname.startsWith("/shared") ? "shared" : "vault") as "vault" | "settings" | "shared"
+  const [page, setPage] = React.useState(pageOf)
   const [fail, setFail] = React.useState("")
   const status = useEngine()
 
@@ -350,12 +352,12 @@ export default function App() {
     }
   }, [me])
 
-  const go = (p: "vault" | "settings") => {
+  const go = (p: "vault" | "settings" | "shared") => {
     setPage(p)
-    history.pushState(null, "", p === "settings" ? "/settings" : "/")
+    history.pushState(null, "", p === "vault" ? "/" : `/${p}`)
   }
   React.useEffect(() => {
-    const f = () => setPage(location.pathname.startsWith("/settings") ? "settings" : "vault")
+    const f = () => setPage(pageOf())
     addEventListener("popstate", f)
     return () => removeEventListener("popstate", f)
   }, [])
@@ -411,6 +413,7 @@ export default function App() {
   else if (status.vault === "none") body = <CreateVault signedIn />
   else if (status.locked) body = <Unlock status={status} />
   else if (status.merge) body = <Merge theirs={status.merge.theirs} mine={status.count} />
+  else if (page === "shared" && me) body = <SharedView me={me} onBack={() => go("vault")} />
   else
     body = (
       <VaultView
@@ -419,6 +422,7 @@ export default function App() {
         vault={opened()}
         onLock={() => void engine.lock()}
         onSettings={() => go("settings")}
+        onShared={me ? () => go("shared") : undefined}
         onReload={() => engine.sync()}
       />
     )

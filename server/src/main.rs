@@ -9,6 +9,7 @@ mod auth;
 mod ext;
 mod format;
 mod storage;
+mod teams;
 mod vault;
 mod web;
 
@@ -213,6 +214,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("open {db_path}"))?;
     sqlx::raw_sql(SCHEMA).execute(&db).await?;
+    sqlx::raw_sql(teams::SCHEMA).execute(&db).await?;
 
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))

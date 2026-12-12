@@ -4,7 +4,7 @@ import {
   Copy01Icon, ViewIcon, ViewOffIcon, Search01Icon, Settings01Icon, Logout01Icon, Clock01Icon, Delete02Icon,
   Mail01Icon, SmartPhone01Icon, ComputerIcon, Add01Icon, StarIcon, LinkSquare02Icon, QrCodeIcon, CommandLineIcon,
   ArrowLeft01Icon, Folder01Icon, Refresh01Icon, Alert02Icon, CloudIcon, UserIdVerificationIcon, GridViewIcon,
-  SecurityPasswordIcon,
+  SecurityPasswordIcon, UserGroupIcon,
 } from "@hugeicons/core-free-icons"
 
 type P = { className?: string; size?: number; strokeWidth?: number }
@@ -42,3 +42,4 @@ export const CloudI = mk(CloudIcon)
 export const IdI = mk(UserIdVerificationIcon)
 export const AllI = mk(GridViewIcon)
 export const TwoFaI = mk(SecurityPasswordIcon)
+export const TeamI = mk(UserGroupIcon)
