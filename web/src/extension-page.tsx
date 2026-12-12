@@ -29,7 +29,7 @@ export function ExtensionPage() {
   const [err, setErr] = React.useState(false)
   const [kind, setKind] = React.useState<Kind>(detect)
   React.useEffect(() => {
-    document.title = "devh Pass for your browser"
+    document.title = "Pass for your browser"
     fetch("/api/extension")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(setInfo, () => setErr(true))

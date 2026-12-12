@@ -90,7 +90,7 @@ export function SettingsView({ me, onBack, refresh }: { me: Me; onBack: () => vo
           <CloudI size={16} className="text-muted-foreground" />
           {me.store === "drive" ? (
             <span>
-              In your devh Drive (<b>devh Pass/vault.psv</b>) · {kb(me.size)} · no limit
+              In your Drive (<b>devh Pass/vault.psv</b>) · {kb(me.size)} · no limit
             </span>
           ) : (
             <span>
@@ -103,7 +103,7 @@ export function SettingsView({ me, onBack, refresh }: { me: Me; onBack: () => vo
             <div className={`h-full rounded-full ${pct > 80 ? "bg-destructive" : "bg-primary"}`} style={{ width: `${pct}%` }} />
           </div>
         )}
-        {me.quota !== null && <p className="text-xs text-muted-foreground">Add a devh.in address to keep the vault in your devh Drive with no limit.</p>}
+        {me.quota !== null && <p className="text-xs text-muted-foreground">Add a devh.in address to keep the vault in your Drive with no limit.</p>}
         <p className="text-xs text-muted-foreground">Everything is encrypted on your devices before it's stored. Revision {me.rev}.</p>
       </Card>
 

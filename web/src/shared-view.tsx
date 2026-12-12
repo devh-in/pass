@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 const ROLE_TEXT: Record<T.Role, string> = { owner: "Owner", manager: "Manager", editor: "Can edit", viewer: "Can view" }
 
 const ERRORS: Record<string, string> = {
-  no_pass_account: "That address has no devh Pass account yet. Ask them to open Pass once.",
+  no_pass_account: "That address has no Pass account yet. Ask them to open Pass once.",
   no_keys: "They need to unlock Pass once before you can share with them.",
   share_not_allowed: "Your workspace doesn't allow sharing with that person.",
   read_only: "You can only view this collection.",
