@@ -63,7 +63,7 @@ async fn headers(req: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         // wasm-unsafe-eval: Argon2id runs as WebAssembly. Website icons come from the icon service.
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://icons.duckduckgo.com https://profile.devh.in; connect-src 'self' https://profile.devh.in; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://icons.duckduckgo.com https://profile.devh.in; connect-src 'self' https://profile.devh.in https://api.pwnedpasswords.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );
     res

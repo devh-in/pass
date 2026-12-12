@@ -15,12 +15,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   AllI, BackI, BankI, CardI, CopyI, EyeI, EyeOffI, IdI, KeyI, LinkI, Lock, NoteI, PasskeyI, RefreshI, SearchI,
-  SettingsI, SshI, StarI, TeamI, TrashI, TwoFaI, UserI, WalletI,
+  SettingsI, ShieldI, SshI, StarI, TeamI, TrashI, TwoFaI, UserI, WalletI,
 } from "@/components/icons"
+import { analyze, checkLeaks } from "@/lib/health"
 import { Brand } from "@/App"
 import { BankSnapshot } from "@/snapshots"
 
-type Tab = "all" | "fav" | "login" | "totp" | "passkey" | "card" | "upi" | "bank" | "id" | "note" | "identity" | "ssh" | "trash"
+type Tab = "all" | "fav" | "login" | "totp" | "passkey" | "card" | "upi" | "bank" | "id" | "note" | "identity" | "ssh" | "security" | "trash"
 
 const TABS: { id: Tab; label: string; icon: (p: { size?: number; className?: string }) => React.ReactNode; test: (i: Item) => boolean }[] = [
   { id: "all", label: "Everything", icon: AllI, test: () => true },
@@ -409,11 +410,39 @@ export function VaultView({
     return () => removeEventListener("keydown", f)
   }, [])
 
+  // Security check: weak and reused passwords (found here), leaked ones (on request).
+  const health = React.useMemo(() => analyze(vault.items), [vault.items])
+  const [leaks, setLeaks] = React.useState<Map<string, number> | null>(null)
+  const [checking, setChecking] = React.useState<string | null>(null)
+  const issue = React.useCallback((i: Item) => health.weak.has(i.id) || health.reused.has(i.id) || !!leaks?.has(i.id), [health, leaks])
+  const issues = vault.items.filter(issue).length
+  const runLeakCheck = async () => {
+    setChecking("Starting…")
+    try {
+      const l = await checkLeaks(vault.items, (d, n) => setChecking(`Checked ${d} of ${n}`))
+      setLeaks(l)
+      if (l.size) toast.error(`${l.size} ${l.size === 1 ? "password was" : "passwords were"} found in data breaches. Change ${l.size === 1 ? "it" : "them"}.`)
+      else toast.success("None of your passwords are in known data breaches")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    } finally {
+      setChecking(null)
+    }
+  }
+  const SECURITY = { id: "security" as Tab, label: "Security check", icon: ShieldI, test: issue }
+
   const source = tab === "trash" ? vault.trash : vault.items
-  const t = TABS.find((x) => x.id === tab)
+  const t = tab === "security" ? SECURITY : TABS.find((x) => x.id === tab)
   const list = React.useMemo(
-    () => source.filter((i) => (tab === "trash" ? true : t!.test(i)) && match(i, q)).sort((a, b) => (a.title ?? "").localeCompare(b.title ?? "", undefined, { sensitivity: "base" })),
-    [source, tab, t, q]
+    () =>
+      source
+        .filter((i) => (tab === "trash" ? true : t!.test(i)) && match(i, q))
+        .sort((a, b) =>
+          tab === "security"
+            ? Number(!!leaks?.has(b.id)) - Number(!!leaks?.has(a.id)) || (a.title ?? "").localeCompare(b.title ?? "", undefined, { sensitivity: "base" })
+            : (a.title ?? "").localeCompare(b.title ?? "", undefined, { sensitivity: "base" })
+        ),
+    [source, tab, t, q, leaks]
   )
   const selected = [...vault.items, ...vault.trash].find((i) => i.id === sel) ?? null
 
@@ -449,9 +478,9 @@ export function VaultView({
       </header>
       <div className="flex min-h-0 flex-1">
         <nav className="hidden w-52 shrink-0 space-y-0.5 overflow-y-auto border-r p-2 lg:block">
-          {[...TABS, { id: "trash" as Tab, label: "Trash", icon: TrashI, test: () => true }].map((x) => {
-            const n = x.id === "trash" ? vault.trash.length : vault.items.filter(x.test).length
-            if (!n && x.id !== "all") return null
+          {[...TABS, ...(health.total ? [SECURITY] : []), { id: "trash" as Tab, label: "Trash", icon: TrashI, test: () => true }].map((x) => {
+            const n = x.id === "trash" ? vault.trash.length : x.id === "security" ? issues : vault.items.filter(x.test).length
+            if (!n && x.id !== "all" && x.id !== "security") return null
             const Icon = x.icon
             return (
               <button
@@ -471,13 +500,32 @@ export function VaultView({
         </nav>
         <div className={cn("flex min-w-0 flex-1 flex-col md:max-w-sm md:border-r", sel && "hidden md:flex")}>
           <div className="flex gap-1 overflow-x-auto border-b px-2 py-2 lg:hidden">
-            {TABS.filter((x) => x.id === "all" || vault.items.some(x.test)).map((x) => (
+            {[...TABS.filter((x) => x.id === "all" || vault.items.some(x.test)), ...(health.total ? [SECURITY] : [])].map((x) => (
               <button key={x.id} onClick={() => setTab(x.id)} className={cn("shrink-0 rounded-full px-3 py-1 text-xs", tab === x.id ? "bg-primary text-primary-foreground" : "bg-muted")}>
                 {x.label}
               </button>
             ))}
           </div>
           <ul className="flex-1 overflow-y-auto">
+            {tab === "security" ? (
+              <li className="space-y-3 border-b p-4">
+                <div className="flex items-center gap-3">
+                  <ShieldI size={28} className={issues ? "text-amber-500" : "text-emerald-600"} />
+                  <div>
+                    <div className="font-heading font-semibold">{issues ? `${issues} ${issues === 1 ? "login needs" : "logins need"} attention` : "Your passwords look good"}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {health.weak.size} weak · {new Set([...health.reused.keys()]).size} reused{leaks ? ` · ${leaks.size} leaked` : ""} · {health.total} checked
+                    </div>
+                  </div>
+                </div>
+                <Button size="sm" variant="outline" className="w-full" disabled={!!checking} onClick={() => void runLeakCheck()}>
+                  {checking ?? (leaks ? "Check for leaked passwords again" : "Check for leaked passwords")}
+                </Button>
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  Checked against Have I Been Pwned. Only the first 5 characters of each password's SHA-1 hash leave this device; your passwords never do.
+                </p>
+              </li>
+            ) : null}
             {list.map((i) => (
               <li key={i.id}>
                 <button onClick={() => setSel(i.id)} className={cn("flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/60", sel === i.id && "bg-muted")}>
@@ -490,10 +538,19 @@ export function VaultView({
                     <div className="truncate text-xs text-muted-foreground">{subtitle(i)}</div>
                   </div>
                   {tab === "totp" && i.totp && <TotpCode raw={i.totp} />}
+                  {tab === "security" && (
+                    <span className="flex shrink-0 flex-col items-end gap-0.5">
+                      {leaks?.has(i.id) && <span className="rounded bg-destructive/12 px-1.5 py-px text-[10px] font-medium text-destructive">Leaked</span>}
+                      {health.weak.has(i.id) && <span className="rounded bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-700 dark:text-amber-400">Weak</span>}
+                      {health.reused.has(i.id) && (
+                        <span className="rounded bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground">Reused ×{health.reused.get(i.id)}</span>
+                      )}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
-            {!list.length && <li className="p-8 text-center text-sm text-muted-foreground">{q ? "Nothing matches" : "Nothing here"}</li>}
+            {!list.length && tab !== "security" && <li className="p-8 text-center text-sm text-muted-foreground">{q ? "Nothing matches" : "Nothing here"}</li>}
           </ul>
         </div>
         <main className={cn("min-w-0 flex-1 overflow-y-auto p-4 md:p-6", !sel && !editing && "hidden md:block")}>
