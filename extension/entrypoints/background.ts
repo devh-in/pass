@@ -80,7 +80,7 @@ export default defineBackground(() => {
     if (!tab?.id) return
     if (c === "autofill") {
       if (!engine.key) return openPopup()
-      const best = loginsFor(engine.items.values(), tab.url ?? "", engine.settings.defaultMatch)
+      const best = loginsFor(engine.allItems(), tab.url ?? "", engine.settings.defaultMatch)
         .filter((i) => !i.reprompt)
         .sort((a, b) => (engine.used[b.id] ?? 0) - (engine.used[a.id] ?? 0))[0]
       if (best) await fillTab(tab.id, undefined, best)
@@ -176,10 +176,10 @@ async function handle(m: Msg, s: Sender): Promise<unknown> {
     case "copied":
       return scheduleClear(!!m.secret)
     case "code":
-      return codeOf(engine.items.get(String(m.id)))
+      return codeOf(engine.find(String(m.id)))
     case "fill": {
       const tab = (await browser.tabs.query({ active: true, currentWindow: true }))[0]
-      const item = engine.items.get(String(m.id))
+      const item = engine.find(String(m.id))
       if (!tab?.id || !item) throw new Error("Nothing to fill")
       if (kindOf(item) === "LOGIN" && !itemMatches(item, tab.url ?? "", engine.settings.defaultMatch)) throw new Error("This login isn't saved for this site")
       await fillTab(tab.id, undefined, item)
@@ -228,7 +228,7 @@ async function pageMessage(m: Msg, s: Sender): Promise<unknown> {
         savePrompts: st.savePrompts && !neverHere(url),
         autofillOnLoad: st.autofillOnLoad,
         passkeys: st.passkeys,
-        logins: engine.key ? loginsFor(engine.items.values(), url, st.defaultMatch).length : 0,
+        logins: engine.key ? loginsFor(engine.allItems(), url, st.defaultMatch).length : 0,
         bar,
       } satisfies PageInfo
     }
@@ -239,7 +239,7 @@ async function pageMessage(m: Msg, s: Sender): Promise<unknown> {
     }
     case "autoFill": {
       if (!engine.key || !engine.settings.autofillOnLoad) return
-      const best = loginsFor(engine.items.values(), url, engine.settings.defaultMatch)
+      const best = loginsFor(engine.allItems(), url, engine.settings.defaultMatch)
         .filter((i) => !i.reprompt)
         .sort((a, b) => (engine.used[b.id] ?? 0) - (engine.used[a.id] ?? 0))[0]
       if (best) await sendTab(tabId, frameId, { t: "fill", data: await fillOf(best, "login") })
@@ -379,7 +379,7 @@ let menuBusy = Promise.resolve()
 async function refreshTab(tab: Browser.tabs.Tab) {
   await engine.load()
   const url = tab.url ?? ""
-  const logins = engine.key ? loginsFor(engine.items.values(), url, engine.settings.defaultMatch) : []
+  const logins = engine.key ? loginsFor(engine.allItems(), url, engine.settings.defaultMatch) : []
   if (tab.id !== undefined) {
     await browser.action.setBadgeBackgroundColor({ color: "#0e7490" }).catch(() => {})
     await browser.action.setBadgeText({ tabId: tab.id, text: logins.length ? String(Math.min(logins.length, 99)) : "" }).catch(() => {})
@@ -440,7 +440,7 @@ async function menuData(token: string) {
 
 async function menuFill(token: string, id: string) {
   const s = await slotGet<MenuSlot>(token)
-  const i = engine.items.get(id)
+  const i = engine.find(id)
   if (!s || !i) throw new Error("expired")
   if (i.reprompt && !(await engine.recentlyVerified())) throw new Error("reprompt")
   const k = kindOf(i)
@@ -480,7 +480,7 @@ async function capture(tabId: number, frameId: number, url: string, username: st
   let type: "add" | "update" = "add"
   let id: string | undefined
   if (engine.key) {
-    const logins = loginsFor(engine.items.values(), url, engine.settings.defaultMatch)
+    const logins = loginsFor(engine.allItems(), url, engine.settings.defaultMatch)
     const same = logins.find((i) => (i.username ?? "").toLowerCase() === username.toLowerCase())
     if (same) {
       if (same.password === password) return null
@@ -580,7 +580,7 @@ async function pkInfo(token: string) {
   if (p.type === "create") {
     const o = p.create!
     const excluded = (o.excludeCredentials ?? []).some((x) => candidates({ ...p, get: { challenge: "", allowCredentials: [x] } }).length > 0)
-    const logins = loginsFor(engine.items.values(), p.url, engine.settings.defaultMatch).map(brief)
+    const logins = loginsFor(engine.allItems(), p.url, engine.settings.defaultMatch).map(brief)
     return { ...base, rpName: o.rp?.name || p.rpId, userName: o.user?.name ?? "", displayName: o.user?.displayName ?? "", excluded, logins }
   }
   return {

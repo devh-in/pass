@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Spinner } from "@/components/ui/spinner"
 import type { Me } from "@/lib/api"
 import { engine } from "@/lib/engine"
-import type { Item } from "@/lib/model"
+import type { Item } from "@core/model"
 import * as T from "@/lib/teams"
 import { cn } from "@/lib/utils"
 

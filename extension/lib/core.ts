@@ -12,6 +12,7 @@ import type { Status } from "./msg"
 import { DEFAULT_SETTINGS, type Settings } from "./settings"
 import { randomId } from "./b64u"
 import { argon2id } from "hash-wasm"
+import { bindEngine, sharedItems } from "./teams"
 
 type Rec = { rev: number; updated: number; deleted: boolean; blob: string }
 type Pending = { base: number; updated: number; deleted: boolean; blob: string }
@@ -65,6 +66,8 @@ export class ApiErr extends Error {
 class Engine {
   key: CryptoKey | null = null
   items = new Map<string, Item>()
+  /** Items of the account's shared collections (Pass for teams), read-only, for autofill. */
+  shared = new Map<string, Item>()
   meta: Meta = {}
   failed = 0
   syncing = false
@@ -247,6 +250,28 @@ class Engine {
 
   // ---------- lock ----------
 
+  /** Own items, then shared ones. */
+  *allItems(): Iterable<Item> {
+    yield* this.items.values()
+    yield* this.shared.values()
+  }
+
+  find(id: string): Item | undefined {
+    return this.items.get(id) ?? this.shared.get(id)
+  }
+
+  async loadShared() {
+    if (!this.auth || !this.key) return
+    try {
+      bindEngine(this)
+      const list = await sharedItems()
+      this.shared = new Map(list.map((i) => [i.id, i]))
+      this.changed()
+    } catch (e) {
+      console.warn("shared collections:", e)
+    }
+  }
+
   async useKey(raw: Uint8Array, persist: boolean) {
     const key = await aesKey(raw)
     if (persist) await session.set({ vk: b64(raw) })
@@ -293,6 +318,7 @@ class Engine {
   async lock() {
     this.key = null
     this.items.clear()
+    this.shared.clear()
     this.meta = {}
     await session.remove(["vk", "verified"])
     this.changed()
@@ -378,6 +404,7 @@ class Engine {
 
   private async decryptAll() {
     this.items.clear()
+    this.shared.clear()
     this.failed = 0
     const ids = new Set([...Object.keys(this.vault.recs), ...Object.keys(this.pending)])
     await Promise.all([...ids].map((id) => this.decryptOne(id)))
@@ -495,6 +522,7 @@ class Engine {
         if (!(await this.push())) break
       }
       this.error = null
+      void this.loadShared()
       this.lastSync = Date.now()
       await local.set({ lastSync: this.lastSync })
     } catch (e) {

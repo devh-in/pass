@@ -27,5 +27,6 @@
       "hash-wasm": ["./node_modules/hash-wasm"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }

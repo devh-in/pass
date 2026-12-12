@@ -1,5 +1,5 @@
 // End-to-end check of Pass for teams against a local server (PASS_E2E=http://127.0.0.1:18903, see PLAN).
-import { expect, mock, test } from "bun:test"
+import { expect, test } from "bun:test"
 
 const BASE = process.env.PASS_E2E
 const E: { key: CryptoKey | null; tok: string; api: (p: string, i?: RequestInit) => Promise<Response> } = {
@@ -15,7 +15,6 @@ const E: { key: CryptoKey | null; tok: string; api: (p: string, i?: RequestInit)
     return r
   },
 }
-mock.module(import.meta.dir + "/engine.ts", () => ({ engine: E }))
 
 const keys: Record<string, CryptoKey> = {}
 async function as(u: "a" | "b" | "c") {
@@ -23,7 +22,9 @@ async function as(u: "a" | "b" | "c") {
   E.key = keys[u]
   E.tok = `s${u}.sec${u}`
   // fresh module state per user (myKeys caches)
-  return (await import(`./teams.ts?u=${u}`)) as typeof import("./teams")
+  const T = (await import(`../../../extension/lib/teams.ts?u=${u}`)) as typeof import("../../../extension/lib/teams")
+  T.bindEngine(E)
+  return T
 }
 
 test.skipIf(!BASE)("share, edit, view-only, remove + rekey", async () => {
@@ -37,7 +38,7 @@ test.skipIf(!BASE)("share, edit, view-only, remove + rekey", async () => {
   const id = await A.createCollection("aacct", "Ops logins")
   let c = (await A.listCollections()).list.find((x) => x.id === id)!
   expect(c.name).toBe("Ops logins")
-  await A.saveItem(c, { id: "", title: "AWS root", username: "root", password: "hunter2" })
+  await A.saveItem(c, { id: "", title: "AWS root", username: "root", password: "hunter2", uris: ["https://console.aws.amazon.com"] })
   await A.addMember(c, "b@t.test", "editor")
   await A.addMember(c, "c@t.test", "viewer")
 
@@ -63,6 +64,11 @@ test.skipIf(!BASE)("share, edit, view-only, remove + rekey", async () => {
   const B2 = await as("b")
   cb = (await B2.listCollections()).list.find((x) => x.id === id)!
   expect((await B2.items(cb))[0].item.password).toBe("changed")
+  // what the extension's autofill sees
+  const { loginsFor } = await import("../../../extension/lib/match")
+  const fill = loginsFor(await B2.sharedItems(), "https://signin.aws.amazon.com/login")
+  expect(fill.map((i) => [i.password, i.folder])).toEqual([["changed", "Ops logins"]])
+  expect(fill[0].id.startsWith(`s~${id}~`)).toBe(true)
   const C2 = await as("c")
   expect((await C2.listCollections()).list.find((x) => x.id === id)).toBeUndefined()
   // the server holds no plaintext
