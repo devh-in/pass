@@ -9,9 +9,10 @@ import { cn } from "@/lib/utils"
 import { copy, useTotp, type VaultData } from "@/components/hooks"
 import { Button, Favicon, Input, Secret, ago } from "@/components/ui"
 import {
-  AddI, BackI, CardI, CopyI, EyeI, EyeOffI, IdI, KeyI, LinkI, NoteI, PasskeyI, RefreshI, SearchI, StarI, TrashI, TwoFaI, UserI, AllI, BankI, WalletI, SshI, AlertI,
+  AddI, BackI, CardI, CopyI, EyeI, EyeOffI, IdI, KeyI, LinkI, NoteI, PasskeyI, RefreshI, SearchI, StarI, TrashI, TwoFaI, UserI, AllI, BankI, WalletI, SshI, AlertI, LeakI,
 } from "@/components/icons"
 import { StrengthBar } from "./App"
+import { checkLeaks } from "@/lib/leaks"
 import type { Settings } from "@/lib/settings"
 
 type Props = { data: VaultData; url: string; onChange: () => void }
@@ -69,7 +70,7 @@ export function SiteView({ data, url, onChange }: Props) {
 
 // ---------- the whole vault ----------
 
-type Filter = "all" | "fav" | Kind | "totp" | "passkeys" | "weak" | "reused" | "trash"
+type Filter = "all" | "fav" | Kind | "totp" | "passkeys" | "weak" | "reused" | "leaked" | "trash"
 const FILTERS: [Filter, string, React.ReactNode][] = [
   ["all", "All", <AllI key="1" size={14} />],
   ["fav", "Favourites", <StarI key="2" size={14} />],
@@ -85,6 +86,7 @@ const FILTERS: [Filter, string, React.ReactNode][] = [
   ["SSH", "SSH", <SshI key="12" size={14} />],
   ["weak", "Weak", <AlertI key="13" size={14} />],
   ["reused", "Reused", <RefreshI key="14" size={14} />],
+  ["leaked", "Leaked", <LeakI key="16" size={14} />],
   ["trash", "Trash", <TrashI key="15" size={14} />],
 ]
 
@@ -97,6 +99,21 @@ export function VaultView({ data, url, onChange }: Props) {
   const [adding, setAdding] = React.useState<Kind | null>(null)
   const [picker, setPicker] = React.useState(false)
   const searchRef = React.useRef<HTMLInputElement>(null)
+  // Leak check results for this popup session: item id → times seen in breaches.
+  const [leaks, setLeaks] = React.useState<Map<string, number> | null>(null)
+  const [leakProgress, setLeakProgress] = React.useState<[number, number] | null>(null)
+  const [leakErr, setLeakErr] = React.useState("")
+  const runLeakCheck = async () => {
+    setLeakErr("")
+    setLeakProgress([0, 0])
+    try {
+      setLeaks(await checkLeaks(data.items, (d, of) => setLeakProgress([d, of])))
+    } catch (e) {
+      setLeakErr(e instanceof Error && e.name === "TimeoutError" ? "The breach check didn't answer in time. Try again." : e instanceof Error ? e.message : String(e))
+    } finally {
+      setLeakProgress(null)
+    }
+  }
 
   const reused = React.useMemo(() => {
     const n = new Map<string, number>()
@@ -124,6 +141,8 @@ export function VaultView({ data, url, onChange }: Props) {
             return !!i.password && strength(i.password) <= 1
           case "reused":
             return !!i.password && (reused.get(i.password) ?? 0) > 1
+          case "leaked":
+            return !!leaks?.has(i.id)
           default:
             return kindOf(i) === filter
         }
@@ -134,8 +153,13 @@ export function VaultView({ data, url, onChange }: Props) {
         const hay = [i.title, i.username, subtitle(i), ...(i.uris ?? []), i.notes, i.folder, ...(i.fields ?? []).map((f) => (f.hidden ? f.name : `${f.name} ${f.value}`))].join(" ").toLowerCase()
         return words.every((w) => hay.includes(w))
       })
-      .sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || (a.title ?? "").localeCompare(b.title ?? "", undefined, { sensitivity: "base" }))
-  }, [data.items, q, filter, folder, reused])
+      .sort(
+        (a, b) =>
+          (filter === "leaked" ? (leaks?.get(b.id) ?? 0) - (leaks?.get(a.id) ?? 0) : 0) ||
+          (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) ||
+          (a.title ?? "").localeCompare(b.title ?? "", undefined, { sensitivity: "base" })
+      )
+  }, [data.items, q, filter, folder, reused, leaks])
 
   React.useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -197,9 +221,32 @@ export function VaultView({ data, url, onChange }: Props) {
         )}
       </div>
       <div className="p-2">
+        {filter === "leaked" && (
+          <div className="mb-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+            {leakProgress ? (
+              <p>
+                Checking {leakProgress[1] ? `${leakProgress[0]} of ${leakProgress[1]}` : ""} passwords…
+              </p>
+            ) : (
+              <>
+                <p>
+                  {leaks
+                    ? leaks.size
+                      ? `${leaks.size} ${leaks.size === 1 ? "login uses a password" : "logins use passwords"} found in known data breaches. Change ${leaks.size === 1 ? "it" : "them"} first.`
+                      : "None of your passwords were found in known data breaches."
+                    : "Check your passwords against known data breaches (Have I Been Pwned). Only the first 5 characters of each password's hash leave this device."}
+                </p>
+                {leakErr && <p className="mt-1 text-destructive">{leakErr}</p>}
+                <Button size="sm" variant="outline" className="mt-2" onClick={() => void runLeakCheck()}>
+                  {leaks ? "Check again" : "Check for leaked passwords"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         {list.length ? (
-          list.slice(0, 300).map((i) => <Row key={i.id} item={i} favicons={settings?.favicons} onOpen={() => setOpen(i.id)} />)
-        ) : (
+          list.slice(0, 300).map((i) => <Row key={i.id} item={i} favicons={settings?.favicons} onOpen={() => setOpen(i.id)} leaked={leaks?.get(i.id)} />)
+        ) : filter === "leaked" ? null : (
           <p className="py-10 text-center text-sm text-muted-foreground">Nothing here.</p>
         )}
         {list.length > 300 && <p className="py-2 text-center text-xs text-muted-foreground">Showing 300 of {list.length}. Search to narrow it down.</p>}
@@ -232,7 +279,7 @@ function kindIcon(i: Item) {
   }
 }
 
-function Row({ item, onOpen, favicons, fill }: { item: Item; onOpen: () => void; favicons?: boolean; fill?: boolean }) {
+function Row({ item, onOpen, favicons, fill, leaked }: { item: Item; onOpen: () => void; favicons?: boolean; fill?: boolean; leaked?: number }) {
   const [err, setErr] = React.useState("")
   const host = hostOf(item.uris?.find((u) => !u.startsWith("androidapp://")) ?? "")
   const k = kindOf(item)
@@ -255,7 +302,10 @@ function Row({ item, onOpen, favicons, fill }: { item: Item; onOpen: () => void;
             {item.favorite && <StarI size={11} className="shrink-0 text-amber-500" />}
             {!!item.passkeys?.length && <PasskeyI size={11} className="shrink-0 text-muted-foreground" />}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">{err || subtitle(item)}</span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {leaked ? <span className="text-destructive">Seen in {leaked.toLocaleString()} breaches · </span> : null}
+            {err || subtitle(item)}
+          </span>
         </span>
       </button>
       {k === "LOGIN" && !item.reprompt && (

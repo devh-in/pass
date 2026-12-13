@@ -48,7 +48,7 @@ async function sha1(s: string): Promise<string> {
  */
 export async function pwned(pw: string): Promise<number> {
   const h = await sha1(pw)
-  const r = await fetch(`https://api.pwnedpasswords.com/range/${h.slice(0, 5)}`, { headers: { "Add-Padding": "true" } })
+  const r = await fetch(`https://api.pwnedpasswords.com/range/${h.slice(0, 5)}`, { headers: { "Add-Padding": "true" }, signal: AbortSignal.timeout(15000) })
   if (!r.ok) throw new Error(`breach check failed (${r.status})`)
   const rest = h.slice(5)
   for (const line of (await r.text()).split("\n")) {
